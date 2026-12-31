@@ -4,8 +4,12 @@ import { GameAudioEngine, SubtitlePayload } from './audio';
 import { SISTER_CALL_IDS } from './dialogue';
 import { LEVEL_CONFIGS, ParsedLevel, parseLevel, WorldPoint } from './levels';
 import {
+  buildAlleyDog,
   buildBananaTree,
+  buildCandlePickup,
+  buildNpc,
   buildPlayer,
+  buildPlayerCandle,
   buildRickshaw,
   buildShrub,
   buildSister,
@@ -14,10 +18,22 @@ import {
   buildTinHouse,
   buildUtilityPole,
   CharacterRig,
+  DogRig,
+  NpcRig,
+  PlayerCandleRig,
   SisterRig,
   TeaStallRig,
 } from './models';
-import { loadProgress, recordLevelWin, SavedProgress } from './progress';
+import {
+  computeStars,
+  GameSettings,
+  GraphicsQuality,
+  loadProgress,
+  loadSettings,
+  recordLevelWin,
+  SavedProgress,
+  saveSettings,
+} from './progress';
 import { createNeighborhoodTextures, NeighborhoodTextures } from './textures';
 
 export type GamePhase = 'title' | 'level_select' | 'playing' | 'paused' | 'victory' | 'gameover';
@@ -31,9 +47,10 @@ export const CAMERA_LABELS_BN: Record<CameraMode, string> = {
 };
 
 export interface NearbyAction {
-  kind: 'tea_charge' | 'tea_talk' | 'tea_give_items' | 'pickup_item';
+  kind: 'tea_charge' | 'tea_talk' | 'tea_give_items' | 'pickup_item' | 'pickup_candle' | 'npc_talk';
   label: string; // English button label
   itemId?: string;
+  npcId?: string;
 }
 
 export interface HudSnapshot {
@@ -45,6 +62,13 @@ export interface HudSnapshot {
   cameraMode: CameraMode;
   battery: number;
   torchOn: boolean;
+  running: boolean;
+  candlesCount: number;
+  candleActive: boolean;
+  candleSecondsLeft: number;
+  powerComebackSeconds: number; // >0 while temporary 30s electricity is back
+  isRaining: boolean;
+  dogChasing: boolean;
   timeRemaining: number | null;
   elapsedSeconds: number;
   chargeUsed: boolean;
@@ -57,7 +81,9 @@ export interface HudSnapshot {
   muted: boolean;
   subtitle: SubtitlePayload | null;
   progress: SavedProgress;
+  settings: GameSettings;
   unlockedNextLevel: boolean;
+  earnedStars: number;
 }
 
 const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
@@ -68,7 +94,8 @@ const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
 };
 
 const PLAYER_RADIUS = 0.46;
-const WALK_SPEED = 4.65;
+const WALK_SPEED = 4.55;
+const RUN_SPEED = 7.15;
 const SISTER_FIND_DIST = 2.55;
 const INTERACT_DIST = 3.7;
 const CAMERA_WALL_MARGIN = 0.36;
@@ -112,14 +139,29 @@ export class LoadsheddingEngine {
   private levelId = 1;
   private level: ParsedLevel;
   private progress: SavedProgress;
+  private settings: GameSettings;
   private lastSisterIndex: Record<number, number> = {};
   private cameraMode: CameraMode = 'third';
   private battery = 18;
   private torchOn = true;
+  private running = false;
+  private candlesCount = 0;
+  private candleActive = false;
+  private candleSecondsLeft = 0;
+  private powerComebackTriggered = false;
+  private powerComebackTimer = 0; // countdown when >0
+  private powerComebackTriggerAt = 32;
+  private lightningFlash = 0;
+  private nextLightningAt = 12;
+  private dogWarned = false;
+  private dogChasingAny = false;
+  private earnedStars = 0;
+  private reunionTime = 0;
   private timeRemaining: number | null = null;
   private elapsedSeconds = 0;
   private chargeUsed = false;
   private collectedItemIds = new Set<string>();
+  private collectedCandleIds = new Set<string>();
   private taskActive = false;
   private clueGiven = false;
   private clueText: string | null = null;
@@ -132,14 +174,38 @@ export class LoadsheddingEngine {
   private subtitleExpiresAt = 0;
   private muted = false;
 
-  // Scene entities
+  // Lighting & scene references
+  private hemiLight!: THREE.HemisphereLight;
+  private moonLight!: THREE.DirectionalLight;
   private playerRig!: CharacterRig;
+  private playerCandleRig!: PlayerCandleRig;
   private sisterRig!: SisterRig;
   private teaStallRig!: TeaStallRig;
   private itemObjects = new Map<string, THREE.Group>();
+  private candleObjects = new Map<string, THREE.Group>();
+  private npcRigs: Array<{ rig: NpcRig; id: string; lineId: string; x: number; z: number; labelBn: string }> = [];
+  private houseWindowMats: THREE.MeshStandardMaterial[] = [];
+  private dogStates: Array<{
+    rig: DogRig;
+    x: number;
+    z: number;
+    yaw: number;
+    homeX: number;
+    homeZ: number;
+    patrolX: number;
+    patrolZ: number;
+    toPatrol: boolean;
+    sleeping: boolean;
+    chasing: boolean;
+    hitCooldown: number;
+    barkCooldown: number;
+    gaitPhase: number;
+  }> = [];
   private torchLight!: THREE.SpotLight;
   private torchTarget!: THREE.Object3D;
   private torchCone!: THREE.Mesh;
+  private rainLines: THREE.LineSegments | null = null;
+  private rainPositions: Float32Array | null = null;
   private fireflies!: THREE.Points;
   private fireflyBasePos!: Float32Array;
   private fireflyPhases!: Float32Array;
@@ -178,17 +244,25 @@ export class LoadsheddingEngine {
     this.onHudUpdate = onHudUpdate;
     this.isSoftwareGl = detectSoftwareWebGl();
     this.progress = loadProgress();
+    this.settings = loadSettings();
+    this.audio.applySettings(this.settings.soundEnabled, this.settings.soundVolume, this.settings.voiceEnabled);
     this.levelId = Math.min(this.progress.unlockedLevel, LEVEL_CONFIGS.length);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && this.settings.quality !== 'low',
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.16;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.toneMappingExposure = 1.18;
+    const targetPr =
+      this.isSoftwareGl || this.settings.quality === 'low'
+        ? 1
+        : this.settings.quality === 'medium'
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(targetPr);
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -210,26 +284,26 @@ export class LoadsheddingEngine {
     this.renderer.setSize(width, height, false);
 
     // Richer cool moonlight + warm/cool hemisphere fill so alleys read clearly without washing out darkness
-    const hemi = new THREE.HemisphereLight(0x4a6fa8, 0x191d28, 0.66);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x4a6fa8, 0x191d28, 0.66);
+    this.scene.add(this.hemiLight);
 
-    const moon = new THREE.DirectionalLight(0xb2cef5, 0.78);
-    moon.position.set(22, 34, -22);
+    this.moonLight = new THREE.DirectionalLight(0xb2cef5, 0.78);
+    this.moonLight.position.set(22, 34, -22);
     if (!this.isSoftwareGl) {
-      moon.castShadow = true;
-      moon.shadow.mapSize.set(1024, 1024);
-      moon.shadow.camera.near = 2;
-      moon.shadow.camera.far = 110;
+      this.moonLight.castShadow = this.settings.quality !== 'low';
+      this.moonLight.shadow.mapSize.set(1024, 1024);
+      this.moonLight.shadow.camera.near = 2;
+      this.moonLight.shadow.camera.far = 110;
       const d = 38;
-      moon.shadow.camera.left = -d;
-      moon.shadow.camera.right = d;
-      moon.shadow.camera.top = d;
-      moon.shadow.camera.bottom = -d;
-      moon.shadow.bias = -0.0005;
-      moon.shadow.normalBias = 0.025;
-      moon.shadow.radius = 3;
+      this.moonLight.shadow.camera.left = -d;
+      this.moonLight.shadow.camera.right = d;
+      this.moonLight.shadow.camera.top = d;
+      this.moonLight.shadow.camera.bottom = -d;
+      this.moonLight.shadow.bias = -0.0005;
+      this.moonLight.shadow.normalBias = 0.025;
+      this.moonLight.shadow.radius = 3;
     }
-    this.scene.add(moon);
+    this.scene.add(this.moonLight);
 
     // Visible atmospheric full moon disc & soft glow halo in night sky
     this.textures = createNeighborhoodTextures(this.renderer.capabilities.getMaxAnisotropy());
@@ -288,6 +362,12 @@ export class LoadsheddingEngine {
     }
     this.colliders = [];
     this.itemObjects.clear();
+    this.candleObjects.clear();
+    this.npcRigs = [];
+    this.dogStates = [];
+    this.houseWindowMats = [];
+    this.rainLines = null;
+    this.rainPositions = null;
   }
 
   private rebuildWorld(level: ParsedLevel): void {
@@ -330,6 +410,13 @@ export class LoadsheddingEngine {
         else if (c - 1 >= 0 && !level.isSolid(r, c - 1)) faceAngle = -Math.PI / 2;
         house.rotation.y = faceAngle;
         house.position.set(p.x, 0, p.z);
+        house.traverse((ch) => {
+          if (ch instanceof THREE.Mesh && ch.material instanceof THREE.MeshStandardMaterial) {
+            if (ch.material.userData?.isHouseWindow) {
+              this.houseWindowMats.push(ch.material);
+            }
+          }
+        });
         this.worldGroup.add(house);
         houseCounter++;
       }
@@ -425,7 +512,55 @@ export class LoadsheddingEngine {
       this.itemObjects.set(itemDef.id, itemObj);
     }
 
-    // Little Sister (ছোট বোন - মিম)
+    // Collectible candles & matchboxes (মোমবাতি ও দিয়াশলাই)
+    for (const cDef of level.candles) {
+      const cObj = buildCandlePickup(this.textures);
+      cObj.position.set(cDef.x, 0, cDef.z);
+      this.worldGroup.add(cObj);
+      this.candleObjects.set(cDef.id, cObj);
+    }
+
+    // Helpful clue NPCs (দাদি, রিকশাওয়ালা, পাহারাদার)
+    for (const nDef of level.npcs) {
+      const npc = buildNpc(nDef.kind, this.textures);
+      npc.root.position.set(nDef.x, 0, nDef.z);
+      npc.root.rotation.y = Math.atan2(level.spawn.x - nDef.x, level.spawn.z - nDef.z);
+      this.worldGroup.add(npc.root);
+      this.colliders.push({ x: nDef.x, z: nDef.z, r: 0.45 });
+      this.npcRigs.push({
+        rig: npc,
+        id: nDef.id,
+        lineId: nDef.lineId,
+        x: nDef.x,
+        z: nDef.z,
+        labelBn: nDef.labelBn,
+      });
+    }
+
+    // Patrolling / sleeping alley dogs (পাড়ার কুকুর)
+    for (const dDef of level.dogs) {
+      const dog = buildAlleyDog(this.textures);
+      dog.root.position.set(dDef.homeX, 0, dDef.homeZ);
+      this.worldGroup.add(dog.root);
+      this.dogStates.push({
+        rig: dog,
+        x: dDef.homeX,
+        z: dDef.homeZ,
+        yaw: Math.random() * Math.PI * 2,
+        homeX: dDef.homeX,
+        homeZ: dDef.homeZ,
+        patrolX: dDef.patrolX,
+        patrolZ: dDef.patrolZ,
+        toPatrol: true,
+        sleeping: dDef.sleeping,
+        chasing: false,
+        hitCooldown: 0,
+        barkCooldown: 0,
+        gaitPhase: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // Little Sister (ছোট বোন - মিতু)
     this.sisterRig = buildSister(this.textures);
     this.sisterRig.root.position.set(level.chosenSister.x, 0, level.chosenSister.z);
     this.sisterRig.root.rotation.y = Math.atan2(
@@ -434,8 +569,11 @@ export class LoadsheddingEngine {
     );
     this.worldGroup.add(this.sisterRig.root);
 
-    // Articulated Player (ভাই)
+    // Articulated Player (ভাই) + handheld candle flame in left hand
     this.playerRig = buildPlayer(this.textures);
+    this.playerCandleRig = buildPlayerCandle(this.textures);
+    this.playerCandleRig.group.position.set(0, -0.28, -0.08);
+    this.playerRig.leftElbow.add(this.playerCandleRig.group);
     this.playerX = level.spawn.x;
     this.playerZ = level.spawn.z;
     this.playerYaw = 0;
@@ -451,7 +589,7 @@ export class LoadsheddingEngine {
     this.worldGroup.add(this.torchTarget);
 
     this.torchLight = new THREE.SpotLight(0xfff1d2, 52, 26, 0.5, 0.85, 1.3);
-    this.torchLight.castShadow = !this.isSoftwareGl;
+    this.torchLight.castShadow = !this.isSoftwareGl && this.settings.quality !== 'low';
     if (!this.isSoftwareGl) {
       this.torchLight.shadow.mapSize.set(1024, 1024);
       this.torchLight.shadow.camera.near = 0.3;
@@ -507,7 +645,36 @@ export class LoadsheddingEngine {
       depthWrite: false,
     });
     this.fireflies = new THREE.Points(ffGeo, ffMat);
+    this.fireflies.visible = this.settings.quality !== 'low';
     this.worldGroup.add(this.fireflies);
+
+    // Rain particle streaks on rainy levels
+    if (config.hasRain) {
+      const dropCount = this.settings.quality === 'high' ? 420 : this.settings.quality === 'medium' ? 260 : 120;
+      const pos = new Float32Array(dropCount * 6);
+      for (let i = 0; i < dropCount; i++) {
+        const rx = this.playerX + (Math.random() - 0.5) * 32;
+        const ry = Math.random() * 14;
+        const rz = this.playerZ + (Math.random() - 0.5) * 32;
+        pos[i * 6] = rx;
+        pos[i * 6 + 1] = ry;
+        pos[i * 6 + 2] = rz;
+        pos[i * 6 + 3] = rx - 0.08;
+        pos[i * 6 + 4] = ry - 0.72;
+        pos[i * 6 + 5] = rz;
+      }
+      const rGeo = new THREE.BufferGeometry();
+      rGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const rMat = new THREE.LineBasicMaterial({
+        color: 0xaec9ed,
+        transparent: true,
+        opacity: 0.38,
+      });
+      this.rainPositions = pos;
+      this.rainLines = new THREE.LineSegments(rGeo, rMat);
+      this.rainLines.frustumCulled = false;
+      this.worldGroup.add(this.rainLines);
+    }
 
     this.updateTorchTransform();
   }
@@ -522,6 +689,7 @@ export class LoadsheddingEngine {
   // Public API called by React UI
   openLevelSelect(): void {
     this.audio.unlock();
+    this.audio.setRainActive(false);
     this.progress = loadProgress();
     this.phase = 'level_select';
     if (!this.openingStoryPlayed) {
@@ -547,10 +715,24 @@ export class LoadsheddingEngine {
 
     this.battery = this.level.config.initialBattery;
     this.torchOn = true;
+    this.running = false;
+    this.candlesCount = 0;
+    this.candleActive = false;
+    this.candleSecondsLeft = 0;
+    this.powerComebackTriggered = false;
+    this.powerComebackTimer = 0;
+    this.powerComebackTriggerAt = 24 + Math.random() * 20;
+    this.lightningFlash = 0;
+    this.nextLightningAt = 9 + Math.random() * 8;
+    this.dogWarned = false;
+    this.dogChasingAny = false;
+    this.earnedStars = 0;
+    this.reunionTime = 0;
     this.timeRemaining = this.level.config.timeLimitSeconds;
     this.elapsedSeconds = 0;
     this.chargeUsed = false;
     this.collectedItemIds.clear();
+    this.collectedCandleIds.clear();
     this.taskActive = true;
     this.clueGiven = false;
     this.clueText = null;
@@ -566,10 +748,14 @@ export class LoadsheddingEngine {
     this.keys.clear();
     this.joystickX = 0;
     this.joystickY = 0;
+    this.audio.setRainActive(this.level.config.hasRain);
     this.applyCameraModeVisibility();
     this.updateTorchTransform();
 
     this.audio.playDialogue(`lvl_${safeId}_intro`, (s) => this.setSubtitle(s), { interrupt: true });
+    if (this.level.config.hasRain) {
+      this.audio.playDialogue('bro_rain_start', (s) => this.setSubtitle(s));
+    }
     this.emitHud(true);
   }
 
@@ -626,10 +812,69 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
+  setRunning(active: boolean): void {
+    if (this.running === active) return;
+    this.running = active;
+    this.emitHud(true);
+  }
+
+  toggleRunning(): void {
+    if (this.phase !== 'playing') return;
+    this.running = !this.running;
+    this.emitHud(true);
+  }
+
   toggleMute(): void {
     this.muted = !this.muted;
     this.audio.setMuted(this.muted);
     this.emitHud(true);
+  }
+
+  toggleCandle(): void {
+    if (this.phase !== 'playing') return;
+    if (this.candleActive) {
+      this.candleActive = false;
+      this.emitHud(true);
+      return;
+    }
+    if (this.candleSecondsLeft > 0) {
+      this.candleActive = true;
+      this.audio.playCandleStrike();
+      this.emitHud(true);
+      return;
+    }
+    if (this.candlesCount > 0) {
+      this.candlesCount -= 1;
+      this.candleSecondsLeft = 36;
+      this.candleActive = true;
+      this.audio.playCandleStrike();
+      this.emitHud(true);
+    }
+  }
+
+  updateSettings(partial: Partial<GameSettings>): void {
+    this.settings = { ...this.settings, ...partial };
+    saveSettings(this.settings);
+    this.audio.applySettings(this.settings.soundEnabled, this.settings.soundVolume, this.settings.voiceEnabled);
+
+    const targetPr =
+      this.isSoftwareGl || this.settings.quality === 'low'
+        ? 1
+        : this.settings.quality === 'medium'
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(targetPr);
+    const shadows = !this.isSoftwareGl && this.settings.quality !== 'low';
+    this.renderer.shadowMap.enabled = shadows;
+    if (this.moonLight) this.moonLight.castShadow = shadows;
+    if (this.torchLight) this.torchLight.castShadow = shadows;
+    if (this.fireflies) this.fireflies.visible = this.settings.quality !== 'low';
+    this.handleResize();
+    this.emitHud(true);
+  }
+
+  getQuality(): GraphicsQuality {
+    return this.settings.quality;
   }
 
   setJoystick(x: number, y: number): void {
@@ -652,6 +897,30 @@ export class LoadsheddingEngine {
     if (this.phase !== 'playing') return;
     const action = this.computeNearbyAction();
     if (!action) return;
+
+    if (action.kind === 'pickup_candle' && action.itemId) {
+      this.collectedCandleIds.add(action.itemId);
+      const obj = this.candleObjects.get(action.itemId);
+      if (obj) obj.visible = false;
+      this.candlesCount += 1;
+      this.audio.playChime('pickup');
+      this.audio.playDialogue('bro_candle_found', (s) => this.setSubtitle(s), { interrupt: true });
+      this.emitHud(true);
+      return;
+    }
+
+    if (action.kind === 'npc_talk' && action.npcId) {
+      const npc = this.npcRigs.find((n) => n.id === action.npcId);
+      if (npc) {
+        const dirHint = CLUE_SHORT_BN[this.level.clueLineId];
+        this.audio.playDialogue(npc.lineId, (s) => this.setSubtitle(s), {
+          hint: `${npc.labelBn} · ${dirHint}`,
+          interrupt: true,
+        });
+        this.emitHud(true);
+      }
+      return;
+    }
 
     if (action.kind === 'pickup_item' && action.itemId) {
       this.collectedItemIds.add(action.itemId);
@@ -728,6 +997,23 @@ export class LoadsheddingEngine {
       const d = Math.hypot(this.playerX - def.x, this.playerZ - def.z);
       if (d < 2.85) {
         return { kind: 'pickup_item', label: 'Pick Up', itemId: def.id };
+      }
+    }
+
+    // Collectible candles
+    for (const cDef of this.level.candles) {
+      if (this.collectedCandleIds.has(cDef.id)) continue;
+      const d = Math.hypot(this.playerX - cDef.x, this.playerZ - cDef.z);
+      if (d < 2.65) {
+        return { kind: 'pickup_candle', label: 'Pick Up', itemId: cDef.id };
+      }
+    }
+
+    // Helpful alley NPCs (grandma, rickshaw puller, guard)
+    for (const npc of this.npcRigs) {
+      const d = Math.hypot(this.playerX - npc.x, this.playerZ - npc.z);
+      if (d < 3.0) {
+        return { kind: 'npc_talk', label: 'Talk', npcId: npc.id };
       }
     }
 
@@ -920,27 +1206,80 @@ export class LoadsheddingEngine {
     this.animateAmbience(now * 0.001, dt);
 
     if (this.phase === 'title' || this.phase === 'level_select') {
-      this.titleOrbitAngle += dt * 0.14;
+      // Gentle cinematic sway squarely facing the glowing "মামার চায়ের দোকান" banner!
+      this.titleOrbitAngle += dt * 0.28;
       const center = this.level.teaStall;
       this.camera.position.set(
-        center.x + Math.sin(this.titleOrbitAngle) * 8.2,
-        3.1 + Math.sin(now * 0.0007) * 0.22,
-        center.z + 3.0 + Math.cos(this.titleOrbitAngle) * 4.6
+        center.x + Math.sin(this.titleOrbitAngle) * 3.1,
+        2.55 + Math.sin(now * 0.0007) * 0.14,
+        center.z + 6.4 + Math.cos(this.titleOrbitAngle) * 0.65
       );
-      this.camera.lookAt(center.x, 1.35, center.z - 0.3);
+      this.camera.lookAt(center.x, 1.95, center.z - 0.1);
       this.updateTorchTransform();
     } else if (this.phase === 'playing') {
       this.updateGameplay(dt);
     } else if (this.phase === 'victory') {
-      this.titleOrbitAngle += dt * 0.32;
-      const sx = (this.playerX + this.level.chosenSister.x) * 0.5;
-      const sz = (this.playerZ + this.level.chosenSister.z) * 0.5;
-      _camPos.set(sx + Math.sin(this.titleOrbitAngle) * 4.4, 2.3, sz + Math.cos(this.titleOrbitAngle) * 4.4);
+      // Emotional kneeling hug & soft crying reunion animation between brother and Mitu
+      this.reunionTime += dt;
+      this.titleOrbitAngle += dt * 0.24;
+
+      const sisX = this.level.chosenSister.x;
+      const sisZ = this.level.chosenSister.z;
+      const dirX = this.playerX - sisX;
+      const dirZ = this.playerZ - sisZ;
+      const len = Math.max(0.001, Math.hypot(dirX, dirZ));
+      const hugX = sisX + (dirX / len) * 0.62;
+      const hugZ = sisZ + (dirZ / len) * 0.62;
+
+      this.playerX = THREE.MathUtils.damp(this.playerX, hugX, 3.8, dt);
+      this.playerZ = THREE.MathUtils.damp(this.playerZ, hugZ, 3.8, dt);
+      const faceSisterYaw = Math.atan2(this.playerX - sisX, this.playerZ - sisZ);
+      this.playerYaw = THREE.MathUtils.damp(this.playerYaw, faceSisterYaw, 5, dt);
+      const faceBrotherYaw = Math.atan2(this.playerX - sisX, this.playerZ - sisZ);
+      this.sisterRig.root.rotation.y = THREE.MathUtils.damp(this.sisterRig.root.rotation.y, faceBrotherYaw, 5, dt);
+
+      const sob = Math.sin(this.reunionTime * 5.2);
+      const sobSlow = Math.sin(this.reunionTime * 2.6);
+
+      // Brother kneels down tenderly on both knees and wraps both arms around Mitu
+      this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
+      this.playerRig.root.rotation.y = this.playerYaw;
+      this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, -0.36 + sob * 0.012, 4.5, dt);
+      this.playerRig.leftLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.leftLeg.rotation.x, 1.18, 4.8, dt);
+      this.playerRig.rightLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.rightLeg.rotation.x, 0.35, 4.8, dt);
+      this.playerRig.leftKnee.rotation.x = THREE.MathUtils.damp(this.playerRig.leftKnee.rotation.x, -1.78, 4.8, dt);
+      this.playerRig.rightKnee.rotation.x = THREE.MathUtils.damp(this.playerRig.rightKnee.rotation.x, -1.55, 4.8, dt);
+      this.playerRig.chest.rotation.x = THREE.MathUtils.damp(this.playerRig.chest.rotation.x, -0.36 + sobSlow * 0.035, 4.5, dt);
+      this.playerRig.chest.rotation.y = THREE.MathUtils.damp(this.playerRig.chest.rotation.y, 0, 5, dt);
+      this.playerRig.chest.rotation.z = THREE.MathUtils.damp(this.playerRig.chest.rotation.z, sob * 0.025, 6, dt);
+      this.playerRig.head.rotation.x = THREE.MathUtils.damp(this.playerRig.head.rotation.x, 0.24 + sob * 0.045, 5, dt);
+      this.playerRig.head.rotation.y = THREE.MathUtils.damp(this.playerRig.head.rotation.y, 0.08, 5, dt);
+
+      // Both arms embracing Mitu softly
+      this.playerRig.leftArm.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArm.rotation.x, 1.12, 5, dt);
+      this.playerRig.leftElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbow.rotation.x, 0.62, 5, dt);
+      this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, 1.15, 5, dt);
+      this.playerRig.rightElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbow.rotation.x, 0.58, 5, dt);
+
+      // Mitu leans gently against brother's shoulder crying in relief
+      this.sisterRig.body.position.y = THREE.MathUtils.damp(this.sisterRig.body.position.y, Math.abs(sob) * 0.02, 6, dt);
+      this.sisterRig.body.rotation.x = THREE.MathUtils.damp(this.sisterRig.body.rotation.x, 0.22 + sobSlow * 0.04, 4.5, dt);
+      this.sisterRig.waveArm.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.z, -1.25, 5, dt);
+      this.sisterRig.waveElbow.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveElbow.rotation.z, -0.9, 5, dt);
+      this.sisterRig.head.rotation.x = THREE.MathUtils.damp(this.sisterRig.head.rotation.x, 0.14 + sob * 0.05, 5, dt);
+      this.sisterRig.head.rotation.z = THREE.MathUtils.damp(this.sisterRig.head.rotation.z, -0.18 + sobSlow * 0.05, 5, dt);
+
+      // Keep soft warm light illuminating the hugging siblings
+      this.torchLight.position.set(this.playerX + 1.1, 2.2, this.playerZ + 1.2);
+      this.torchTarget.position.set((this.playerX + sisX) * 0.5, 0.72, (this.playerZ + sisZ) * 0.5);
+      this.torchLight.intensity = 34;
+      this.torchCone.visible = false;
+
+      const sx = (this.playerX + sisX) * 0.5;
+      const sz = (this.playerZ + sisZ) * 0.5;
+      _camPos.set(sx + Math.sin(this.titleOrbitAngle) * 3.35, 1.85, sz + Math.cos(this.titleOrbitAngle) * 3.35);
       this.camera.position.lerp(_camPos, 1 - Math.exp(-3.5 * dt));
-      this.camera.lookAt(sx, 1.0, sz);
-      this.sisterRig.waveArm.rotation.z = -2.15 + Math.sin(now * 0.0065) * 0.28;
-      this.sisterRig.waveElbow.rotation.z = -0.35 + Math.sin(now * 0.0065 + 0.5) * 0.22;
-      this.sisterRig.head.rotation.z = Math.sin(now * 0.003) * 0.08;
+      this.camera.lookAt(sx, 0.78, sz);
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -949,19 +1288,82 @@ export class LoadsheddingEngine {
 
   private animateAmbience(t: number, dt: number): void {
     if (this.teaStallRig) {
-      const lit = this.level.config.teaStallCharge > 0 || this.level.config.id <= 8;
+      const lit = this.level.config.teaStallCharge > 0 || this.level.config.id <= 8 || this.powerComebackTimer > 0;
       if (lit) {
         const flick = 0.88 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 17.1) * 0.05;
         this.teaStallRig.lanternLight.intensity = 13.5 * flick;
+        this.teaStallRig.signLight.intensity = 5.6 * (0.94 + Math.sin(t * 5.2) * 0.04);
+        this.teaStallRig.signMaterial.emissiveIntensity = this.powerComebackTimer > 0 ? 1.15 : 0.92;
         this.teaStallRig.lanternFlame.scale.set(0.75, 1.25 + Math.sin(t * 11.4) * 0.16, 0.75);
         this.teaStallRig.lanternHalo.material.opacity = 0.55 + Math.sin(t * 8.1) * 0.08;
+      } else {
+        this.teaStallRig.signLight.intensity = 1.6;
+        this.teaStallRig.signMaterial.emissiveIntensity = 0.48;
       }
       this.teaStallRig.lanternGroup.rotation.z = Math.sin(t * 1.4) * 0.035;
       this.teaStallRig.shopkeeperBody.scale.y = 1 + Math.sin(t * 2.0) * 0.015;
       this.teaStallRig.shopkeeperHead.rotation.y = Math.sin(t * 0.75) * 0.18;
     }
 
-    if (this.fireflies) {
+    // Power comeback / rain lightning dynamic atmosphere lighting
+    const powerLit = this.powerComebackTimer > 0;
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.4);
+    }
+    const targetHemi = (powerLit ? 1.65 : 0.66) + this.lightningFlash * 1.3;
+    const targetMoon = (powerLit ? 1.25 : 0.78) + this.lightningFlash * 2.2;
+    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemi, 3.8, dt);
+    this.moonLight.intensity = THREE.MathUtils.damp(this.moonLight.intensity, targetMoon, 4.5, dt);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      const targetFog = powerLit ? 0.02 : this.level.config.hasRain ? 0.041 : 0.036;
+      this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFog, 2.5, dt);
+    }
+    const targetBgHex = powerLit ? 0x202b3d : 0x091020;
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(new THREE.Color(targetBgHex), 1 - Math.exp(-2.8 * dt));
+    }
+    for (const mat of this.houseWindowMats) {
+      const base = mat.userData?.baseWarm ? 0.78 : 0.0;
+      const targetEm = powerLit ? 1.15 : base;
+      mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, targetEm, 4.2, dt);
+    }
+
+    // Candle flicker in player's left hand
+    if (this.playerCandleRig) {
+      this.playerCandleRig.group.visible = this.candleActive && this.candleSecondsLeft > 0;
+      if (this.playerCandleRig.group.visible) {
+        const cf = 0.86 + Math.sin(t * 14.3) * 0.1 + Math.cos(t * 23.1) * 0.06;
+        this.playerCandleRig.light.intensity = 15.5 * cf;
+        this.playerCandleRig.flame.scale.set(0.75, 1.35 * cf, 0.75);
+        this.playerCandleRig.halo.material.opacity = 0.6 * cf;
+      } else {
+        this.playerCandleRig.light.intensity = 0;
+      }
+    }
+
+    // Rain streak motion around player
+    if (this.rainLines && this.rainPositions) {
+      const pos = this.rainPositions;
+      const count = pos.length / 6;
+      for (let i = 0; i < count; i++) {
+        pos[i * 6 + 1] -= dt * 16.5;
+        pos[i * 6 + 4] -= dt * 16.5;
+        if (pos[i * 6 + 1] < 0) {
+          const rx = this.playerX + (Math.random() - 0.5) * 30;
+          const ry = 10 + Math.random() * 6;
+          const rz = this.playerZ + (Math.random() - 0.5) * 30;
+          pos[i * 6] = rx;
+          pos[i * 6 + 1] = ry;
+          pos[i * 6 + 2] = rz;
+          pos[i * 6 + 3] = rx - 0.08;
+          pos[i * 6 + 4] = ry - 0.72;
+          pos[i * 6 + 5] = rz;
+        }
+      }
+      (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    if (this.fireflies && this.fireflies.visible) {
       const posAttr = this.fireflies.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.fireflyPhases.length; i++) {
         const ph = this.fireflyPhases[i];
@@ -984,6 +1386,26 @@ export class LoadsheddingEngine {
         glint.material.opacity = 0.36 + 0.28 * Math.sin(t * 3.6);
       }
     });
+
+    this.candleObjects.forEach((obj) => {
+      if (!obj.visible) return;
+      const mesh = obj.getObjectByName('candleMesh');
+      const glint = obj.getObjectByName('candleGlint');
+      if (mesh) mesh.rotation.y += dt * 0.8;
+      if (glint && glint instanceof THREE.Sprite) {
+        glint.material.opacity = 0.45 + 0.25 * Math.sin(t * 5.2);
+      }
+    });
+
+    // Subtle idle breathing for helpful NPCs turning gently toward player
+    for (const npc of this.npcRigs) {
+      npc.rig.body.scale.y = 1 + Math.sin(t * 2.1 + npc.x) * 0.015;
+      const d = Math.hypot(this.playerX - npc.x, this.playerZ - npc.z);
+      if (d < 8 && this.phase === 'playing') {
+        const yaw = Math.atan2(this.playerX - npc.x, this.playerZ - npc.z);
+        npc.rig.root.rotation.y = THREE.MathUtils.damp(npc.rig.root.rotation.y, yaw, 3.2, dt);
+      }
+    }
 
     if (this.sisterRig && this.phase === 'playing') {
       const d = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
@@ -1010,6 +1432,40 @@ export class LoadsheddingEngine {
       if (this.timeRemaining <= 0) {
         this.triggerGameOver('timeout');
         return;
+      }
+    }
+
+    // Sudden 30-second power comeback event!
+    if (this.level.config.hasPowerComeback) {
+      if (!this.powerComebackTriggered && (this.elapsedSeconds >= this.powerComebackTriggerAt || this.battery <= 8.5)) {
+        this.powerComebackTriggered = true;
+        this.powerComebackTimer = 30;
+        this.audio.playPowerEvent(true);
+        this.audio.playDialogue('bro_power_back', (s) => this.setSubtitle(s), { interrupt: true });
+      } else if (this.powerComebackTimer > 0) {
+        this.powerComebackTimer = Math.max(0, this.powerComebackTimer - dt);
+        if (this.powerComebackTimer === 0) {
+          this.audio.playPowerEvent(false);
+          this.audio.playDialogue('bro_power_gone', (s) => this.setSubtitle(s), { interrupt: true });
+        }
+      }
+    }
+
+    // Rain thunder & lightning flashes
+    if (this.level.config.hasRain) {
+      this.nextLightningAt -= dt;
+      if (this.nextLightningAt <= 0) {
+        this.lightningFlash = 1.0;
+        this.nextLightningAt = 11 + Math.random() * 14;
+        this.audio.playThunder();
+      }
+    }
+
+    // Active handheld candle burn timer (provides warm light with ZERO battery drain!)
+    if (this.candleActive) {
+      this.candleSecondsLeft = Math.max(0, this.candleSecondsLeft - dt);
+      if (this.candleSecondsLeft === 0) {
+        this.candleActive = false;
       }
     }
 
@@ -1040,11 +1496,16 @@ export class LoadsheddingEngine {
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
 
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const isRunningNow = this.running || shiftHeld;
+    const maxSpeed = isRunningNow ? RUN_SPEED : WALK_SPEED;
     const mag = Math.hypot(ix, iy);
-    const hasMove = mag > 0.08;
-    const targetSpeed = hasMove ? WALK_SPEED * Math.min(1, mag) : 0;
-    this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, hasMove ? 7.5 : 8.5, dt);
-    const moveBlend = Math.min(1, this.currentSpeed / WALK_SPEED);
+    const hasMove = mag > 0.06;
+    const targetSpeed = hasMove ? maxSpeed * Math.min(1, mag) : 0;
+    this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, hasMove ? 8.5 : 9.0, dt);
+    const walkBlend = Math.min(1, this.currentSpeed / WALK_SPEED);
+    const runBlend = Math.max(0, Math.min(1, (this.currentSpeed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)));
+    const moveBlend = walkBlend;
 
     let desiredTurnDelta = 0;
     if (hasMove) {
@@ -1062,7 +1523,7 @@ export class LoadsheddingEngine {
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         desiredTurnDelta = diff;
-        this.playerYaw += diff * (1 - Math.exp(-9.5 * dt));
+        this.playerYaw += diff * (1 - Math.exp(-(9.5 + runBlend * 3) * dt));
       }
     } else if (this.currentSpeed > 0.04) {
       _moveDir.set(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw));
@@ -1080,45 +1541,49 @@ export class LoadsheddingEngine {
     this.turnRate = THREE.MathUtils.damp(this.turnRate, Math.max(-1.6, Math.min(1.6, desiredTurnDelta)), 8, dt);
 
     const tNow = performance.now() * 0.001;
-    this.walkCycle += dt * (2.6 + 6.9 * moveBlend) * (moveBlend > 0.06 ? 1 : 0);
-    if (moveBlend > 0.22) {
-      this.stepAccum += dt * moveBlend;
+    const cycleRate = 2.6 + 6.9 * walkBlend + 4.4 * runBlend;
+    this.walkCycle += dt * cycleRate * (moveBlend > 0.06 ? 1 : 0);
+    if (moveBlend > 0.2) {
+      this.stepAccum += dt * (walkBlend + runBlend * 0.65);
       if (this.stepAccum >= 0.44) {
         this.stepAccum = 0;
         this.audio.playFootstep(Math.random() < 0.25);
       }
     }
 
-    // Articulated human walk gait
+    // Smooth articulated Walk -> Run gait angles
     const s = Math.sin(this.walkCycle);
     const c = Math.cos(this.walkCycle);
-    const lHipTarget = s * 0.56 * moveBlend;
-    const rHipTarget = -s * 0.56 * moveBlend;
-    const lKneeTarget = -Math.max(0.05 * moveBlend, (-c * 0.58 + 0.34) * moveBlend);
-    const rKneeTarget = -Math.max(0.05 * moveBlend, (c * 0.58 + 0.34) * moveBlend);
-    const lShoulderTarget = -s * 0.46 * moveBlend;
-    const lElbowTarget = 0.14 + Math.max(0, -s * 0.42 + 0.22) * moveBlend;
+    const legAmp = 0.56 * walkBlend + 0.28 * runBlend;
+    const kneeAmp = 0.58 * walkBlend + 0.36 * runBlend;
+    const lHipTarget = s * legAmp;
+    const rHipTarget = -s * legAmp;
+    const lKneeTarget = -Math.max(0.05 * moveBlend, (-c * kneeAmp + 0.34 * walkBlend + 0.16 * runBlend) * moveBlend);
+    const rKneeTarget = -Math.max(0.05 * moveBlend, (c * kneeAmp + 0.34 * walkBlend + 0.16 * runBlend) * moveBlend);
+    const candleHoldBlend = this.candleActive ? 1 : 0;
+    const lShoulderTarget = candleHoldBlend ? 0.68 + Math.sin(tNow * 2.1) * 0.02 : -s * (0.46 * walkBlend + 0.3 * runBlend);
+    const lElbowTarget = candleHoldBlend ? 0.85 : 0.14 + Math.max(0, -s * 0.44 + 0.24) * moveBlend + 0.38 * runBlend;
     const torchOnBlend = this.torchOn ? 1 : 0;
     const rShoulderTarget = torchOnBlend
-      ? 0.58 + Math.sin(tNow * 1.9) * 0.025 + c * 0.03 * moveBlend
-      : 0.16 - s * 0.28 * moveBlend;
-    const rElbowTarget = torchOnBlend ? 0.94 + Math.cos(tNow * 1.9) * 0.02 : 0.22 + 0.2 * moveBlend;
+      ? 0.58 + Math.sin(tNow * 1.9) * 0.025 + c * (0.03 * walkBlend + 0.06 * runBlend)
+      : 0.16 - s * (0.28 * walkBlend + 0.26 * runBlend);
+    const rElbowTarget = torchOnBlend ? 0.94 + Math.cos(tNow * 1.9) * 0.02 : 0.22 + 0.24 * moveBlend + 0.35 * runBlend;
 
-    this.playerRig.leftLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.leftLeg.rotation.x, lHipTarget, 12, dt);
-    this.playerRig.rightLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.rightLeg.rotation.x, rHipTarget, 12, dt);
-    this.playerRig.leftKnee.rotation.x = THREE.MathUtils.damp(this.playerRig.leftKnee.rotation.x, lKneeTarget, 13, dt);
-    this.playerRig.rightKnee.rotation.x = THREE.MathUtils.damp(this.playerRig.rightKnee.rotation.x, rKneeTarget, 13, dt);
-    this.playerRig.leftArm.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArm.rotation.x, lShoulderTarget, 11, dt);
-    this.playerRig.leftElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbow.rotation.x, lElbowTarget, 11, dt);
-    this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, rShoulderTarget, 10, dt);
-    this.playerRig.rightElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbow.rotation.x, rElbowTarget, 10, dt);
+    this.playerRig.leftLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.leftLeg.rotation.x, lHipTarget, 13, dt);
+    this.playerRig.rightLeg.rotation.x = THREE.MathUtils.damp(this.playerRig.rightLeg.rotation.x, rHipTarget, 13, dt);
+    this.playerRig.leftKnee.rotation.x = THREE.MathUtils.damp(this.playerRig.leftKnee.rotation.x, lKneeTarget, 14, dt);
+    this.playerRig.rightKnee.rotation.x = THREE.MathUtils.damp(this.playerRig.rightKnee.rotation.x, rKneeTarget, 14, dt);
+    this.playerRig.leftArm.rotation.x = THREE.MathUtils.damp(this.playerRig.leftArm.rotation.x, lShoulderTarget, 12, dt);
+    this.playerRig.leftElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.leftElbow.rotation.x, lElbowTarget, 12, dt);
+    this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, rShoulderTarget, 11, dt);
+    this.playerRig.rightElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbow.rotation.x, rElbowTarget, 11, dt);
 
-    const bob = Math.abs(s) * 0.05 * moveBlend;
+    const bob = Math.abs(s) * (0.05 * walkBlend + 0.045 * runBlend);
     const idleBreath = Math.sin(tNow * 2.1) * 0.012 * (1 - moveBlend);
     this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, bob + idleBreath, 12, dt);
     this.playerRig.chest.rotation.x = THREE.MathUtils.damp(
       this.playerRig.chest.rotation.x,
-      -0.07 * moveBlend + Math.sin(tNow * 2.1) * 0.015,
+      -0.07 * walkBlend - 0.14 * runBlend + Math.sin(tNow * 2.1) * 0.015,
       9,
       dt
     );
@@ -1217,6 +1682,78 @@ export class LoadsheddingEngine {
       );
     }
 
+    // Update patrolling / sleeping alley dogs AI
+    let chasingAny = false;
+    for (const dog of this.dogStates) {
+      dog.hitCooldown = Math.max(0, dog.hitCooldown - dt);
+      dog.barkCooldown = Math.max(0, dog.barkCooldown - dt);
+      const distPlayer = Math.hypot(this.playerX - dog.x, this.playerZ - dog.z);
+      const detectRadius = this.torchOn || isRunningNow ? 5.6 : 2.8;
+
+      if (!dog.chasing && distPlayer < detectRadius) {
+        dog.chasing = true;
+        dog.sleeping = false;
+        if (!this.dogWarned) {
+          this.dogWarned = true;
+          this.audio.playDialogue('bro_dog_warn', (s) => this.setSubtitle(s));
+        } else if (dog.barkCooldown <= 0) {
+          this.audio.playDialogue('bro_dog_chase', (s) => this.setSubtitle(s));
+        }
+        dog.barkCooldown = 6;
+        this.audio.playDogBarkClose();
+      } else if (dog.chasing && distPlayer > 9.4) {
+        dog.chasing = false;
+      }
+
+      if (dog.chasing) {
+        chasingAny = true;
+        const speed = 3.2;
+        const tx = this.playerX;
+        const tz = this.playerZ;
+        const dlen = Math.max(0.01, Math.hypot(tx - dog.x, tz - dog.z));
+        const nx = dog.x + ((tx - dog.x) / dlen) * speed * dt;
+        const nz = dog.z + ((tz - dog.z) / dlen) * speed * dt;
+        if (!this.isPointInsideWall(nx, nz, 0.35)) {
+          dog.x = nx;
+          dog.z = nz;
+        }
+        dog.yaw = Math.atan2(tx - dog.x, tz - dog.z);
+        dog.gaitPhase += dt * 11;
+        if (dog.barkCooldown <= 0) {
+          this.audio.playDogBarkClose();
+          dog.barkCooldown = 3.6;
+        }
+        if (distPlayer < 1.15 && dog.hitCooldown <= 0) {
+          dog.hitCooldown = 2.6;
+          this.shakeTime = 0.25;
+          this.battery = Math.max(0.5, this.battery - 1.5);
+          this.audio.playDogBarkClose();
+        }
+      } else if (!dog.sleeping) {
+        const tx = dog.toPatrol ? dog.patrolX : dog.homeX;
+        const tz = dog.toPatrol ? dog.patrolZ : dog.homeZ;
+        const dlen = Math.hypot(tx - dog.x, tz - dog.z);
+        if (dlen < 0.25) {
+          dog.toPatrol = !dog.toPatrol;
+        } else {
+          const speed = 1.25;
+          dog.x += ((tx - dog.x) / dlen) * speed * dt;
+          dog.z += ((tz - dog.z) / dlen) * speed * dt;
+          dog.yaw = Math.atan2(tx - dog.x, tz - dog.z);
+          dog.gaitPhase += dt * 5.2;
+        }
+      }
+
+      dog.rig.root.position.set(dog.x, 0, dog.z);
+      dog.rig.root.rotation.y = dog.yaw;
+      dog.rig.body.position.y = dog.sleeping ? -0.22 : 0;
+      dog.rig.tail.rotation.y = Math.sin(tNow * (dog.chasing ? 12 : 4)) * 0.35;
+      dog.rig.legs.forEach((leg, idx) => {
+        leg.rotation.x = dog.sleeping ? 0.5 : Math.sin(dog.gaitPhase + (idx % 2 === 0 ? 0 : Math.PI)) * 0.45;
+      });
+    }
+    this.dogChasingAny = chasingAny;
+
     if (distToSister < SISTER_FIND_DIST) {
       this.triggerVictory();
       return;
@@ -1231,6 +1768,8 @@ export class LoadsheddingEngine {
 
   private triggerVictory(): void {
     this.phase = 'victory';
+    this.reunionTime = 0;
+    this.running = false;
     this.cameraMode = 'third';
     this.applyCameraModeVisibility();
     this.keys.clear();
@@ -1239,9 +1778,16 @@ export class LoadsheddingEngine {
     this.torchOn = true;
 
     const prevUnlocked = this.progress.unlockedLevel;
-    this.progress = recordLevelWin(this.levelId, this.elapsedSeconds);
+    this.earnedStars = computeStars(
+      this.levelId,
+      this.elapsedSeconds,
+      this.battery,
+      this.level.config.timeLimitSeconds
+    );
+    this.progress = recordLevelWin(this.levelId, this.elapsedSeconds, this.earnedStars);
     this.unlockedNextLevel = this.progress.unlockedLevel > prevUnlocked;
 
+    this.audio.setRainActive(false);
     this.audio.playChime('victory');
     this.audio.playDialogue('sis_found', (s) => this.setSubtitle(s), { interrupt: true });
     this.audio.playDialogue('bro_found_sister', (s) => this.setSubtitle(s));
@@ -1251,6 +1797,7 @@ export class LoadsheddingEngine {
   private triggerGameOver(reason: GameOverReason): void {
     this.phase = 'gameover';
     this.gameOverReason = reason;
+    this.audio.setRainActive(false);
     this.keys.clear();
     this.joystickX = 0;
     this.joystickY = 0;
@@ -1273,6 +1820,13 @@ export class LoadsheddingEngine {
       cameraMode: this.cameraMode,
       battery: this.battery,
       torchOn: this.torchOn,
+      running: this.running,
+      candlesCount: this.candlesCount,
+      candleActive: this.candleActive,
+      candleSecondsLeft: this.candleSecondsLeft,
+      powerComebackSeconds: this.powerComebackTimer,
+      isRaining: this.level.config.hasRain,
+      dogChasing: this.dogChasingAny,
       timeRemaining: this.timeRemaining,
       elapsedSeconds: this.elapsedSeconds,
       chargeUsed: this.chargeUsed,
@@ -1285,7 +1839,9 @@ export class LoadsheddingEngine {
       muted: this.muted,
       subtitle: this.subtitle,
       progress: this.progress,
+      settings: this.settings,
       unlockedNextLevel: this.unlockedNextLevel,
+      earnedStars: this.earnedStars,
     });
   }
 
@@ -1311,6 +1867,8 @@ export class LoadsheddingEngine {
       this.cycleCamera();
     } else if (e.code === 'KeyE' && this.phase === 'playing') {
       this.triggerNearbyAction();
+    } else if (e.code === 'KeyK' && this.phase === 'playing') {
+      this.toggleCandle();
     } else if (e.code === 'Enter' && this.phase === 'title') {
       this.openLevelSelect();
     }

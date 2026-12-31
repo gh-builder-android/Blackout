@@ -10,6 +10,8 @@ export type ItemKind =
   | 'bell'
   | 'note';
 
+export type NpcKind = 'grandma' | 'rickshaw' | 'guard';
+
 export interface LevelConfig {
   id: number; // 1..10
   titleBn: string;
@@ -26,7 +28,12 @@ export interface LevelConfig {
   itemBonusCharge: number; // extra battery when picking up battery_cell
   gridSize: number; // odd integer: 13, 15, 17, 19, 21
   seed: number;
-  loopExtraOpenings: number; // controls maze branching & fairness
+  loopExtraOpenings: number;
+  hasRain: boolean;
+  hasPowerComeback: boolean;
+  dogCount: number;
+  candleCount: number;
+  npcs: NpcKind[];
 }
 
 export const ITEM_LABELS_BN: Record<ItemKind, string> = {
@@ -42,15 +49,26 @@ export const ITEM_LABELS_BN: Record<ItemKind, string> = {
   note: 'মায়ের চিঠি',
 };
 
+export const NPC_LABELS_BN: Record<NpcKind, string> = {
+  grandma: 'দাদি',
+  rickshaw: 'রিকশাওয়ালা',
+  guard: 'পাহারাদার',
+};
+
+export const NPC_LINE_IDS: Record<NpcKind, string> = {
+  grandma: 'npc_grandma_clue',
+  rickshaw: 'npc_rickshaw_clue',
+  guard: 'npc_guard_clue',
+};
+
 // Level 1 matches the previous Hard baseline (13x13, 18% battery, 0.46%/s drain, 3% stall charge).
-// Every subsequent level increases challenge smoothly (~8-10% per level in drain, size, loops, or timer)
-// while keeping every single level 100% reachable & winnable via BFS-verified alley layout.
+// Every subsequent level scales ~8-10% harder while remaining 100% reachable & winnable via BFS + candles.
 export const LEVEL_CONFIGS: LevelConfig[] = [
   {
     id: 1,
     titleBn: 'লেভেল ১ · প্রথম লোডশেডিং',
     taskTitleBn: 'রিকশার পাশে দিয়াশলাই খোঁজো',
-    riddleBn: 'রিকশার চাকার কাছে ছোট্ট আগুনের বাক্স, এনে দিলে হারিকেন জ্বলবে—বলব মিমের পথ।',
+    riddleBn: 'রিকশার চাকার কাছে ছোট্ট আগুনের বাক্স, এনে দিলে হারিকেন জ্বলবে—বলব মিতুর পথ।',
     initialBattery: 18,
     drainPerSecond: 0.46,
     teaStallCharge: 3,
@@ -63,6 +81,11 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 13,
     seed: 101,
     loopExtraOpenings: 5,
+    hasRain: false,
+    hasPowerComeback: true,
+    dogCount: 0,
+    candleCount: 1,
+    npcs: ['grandma'],
   },
   {
     id: 2,
@@ -81,12 +104,17 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 13,
     seed: 207,
     loopExtraOpenings: 4,
+    hasRain: false,
+    hasPowerComeback: true,
+    dogCount: 1,
+    candleCount: 1,
+    npcs: ['rickshaw'],
   },
   {
     id: 3,
     titleBn: 'লেভেল ৩ · লাল ফিতার চিহ্ন',
-    taskTitleBn: 'মিমের লাল ফিতা খুঁজে বের করো',
-    riddleBn: 'দৌড়ানোর সময় মিমের মাথার লাল ফিতাটা পড়ে গেছে—ওটা আনলেই ওর গলি চিনে যাবে।',
+    taskTitleBn: 'মিতুর লাল ফিতা খুঁজে বের করো',
+    riddleBn: 'দৌড়ানোর সময় মিতুর মাথার লাল ফিতাটা পড়ে গেছে—ওটা আনলেই ওর গলি চিনে যাবে।',
     initialBattery: 18,
     drainPerSecond: 0.54,
     teaStallCharge: 2,
@@ -99,6 +127,11 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 15,
     seed: 313,
     loopExtraOpenings: 6,
+    hasRain: false,
+    hasPowerComeback: true,
+    dogCount: 1,
+    candleCount: 1,
+    npcs: ['grandma', 'guard'],
   },
   {
     id: 4,
@@ -117,6 +150,11 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 15,
     seed: 419,
     loopExtraOpenings: 5,
+    hasRain: true,
+    hasPowerComeback: false,
+    dogCount: 1,
+    candleCount: 2,
+    npcs: ['rickshaw', 'guard'],
   },
   {
     id: 5,
@@ -135,12 +173,17 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 17,
     seed: 523,
     loopExtraOpenings: 7,
+    hasRain: false,
+    hasPowerComeback: true,
+    dogCount: 2,
+    candleCount: 2,
+    npcs: ['grandma', 'rickshaw'],
   },
   {
     id: 6,
     titleBn: 'লেভেল ৬ · ভাঙা কাচের চুড়ি',
-    taskTitleBn: 'মিমের কাচের চুড়ি সংগ্রহ করো',
-    riddleBn: 'যে গলিতে মিম ভয় পেয়ে থেমেছিল, সেখানে পড়ে আছে ওর ঝলমলে কাচের চুড়ি।',
+    taskTitleBn: 'মিতুর কাচের চুড়ি সংগ্রহ করো',
+    riddleBn: 'যে গলিতে মিতু ভয় পেয়ে থেমেছিল, সেখানে পড়ে আছে ওর ঝলমলে কাচের চুড়ি।',
     initialBattery: 18,
     drainPerSecond: 0.66,
     teaStallCharge: 2,
@@ -153,6 +196,11 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 17,
     seed: 631,
     loopExtraOpenings: 6,
+    hasRain: false,
+    hasPowerComeback: true,
+    dogCount: 2,
+    candleCount: 2,
+    npcs: ['grandma', 'guard'],
   },
   {
     id: 7,
@@ -171,6 +219,11 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 19,
     seed: 739,
     loopExtraOpenings: 8,
+    hasRain: true,
+    hasPowerComeback: true,
+    dogCount: 2,
+    candleCount: 2,
+    npcs: ['rickshaw', 'guard'],
   },
   {
     id: 8,
@@ -189,12 +242,17 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 19,
     seed: 853,
     loopExtraOpenings: 7,
+    hasRain: false,
+    hasPowerComeback: true,
+    dogCount: 2,
+    candleCount: 2,
+    npcs: ['grandma', 'rickshaw', 'guard'],
   },
   {
     id: 9,
     titleBn: 'লেভেল ৯ · নীরব রিকশার বেল',
     taskTitleBn: 'রিকশার বেল খুঁজে এনে বাজাও',
-    riddleBn: 'রিকশার পিতলের বেলটা খুঁজে নিয়ে এসো—ওটা বাজলেই অন্ধকার ভেদ করে মিম সাড়া দেবে।',
+    riddleBn: 'রিকশার পিতলের বেলটা খুঁজে নিয়ে এসো—ওটা বাজলেই অন্ধকার ভেদ করে মিতু সাড়া দেবে।',
     initialBattery: 16,
     drainPerSecond: 0.78,
     teaStallCharge: 0,
@@ -207,12 +265,17 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 21,
     seed: 967,
     loopExtraOpenings: 9,
+    hasRain: true,
+    hasPowerComeback: true,
+    dogCount: 3,
+    candleCount: 3,
+    npcs: ['grandma', 'rickshaw', 'guard'],
   },
   {
     id: 10,
     titleBn: 'লেভেল ১০ · শেষ রাতের খোঁজ',
     taskTitleBn: 'লাল ফিতা ও মায়ের চিঠি দুটোই খোঁজো',
-    riddleBn: 'বড় পাড়ার গভীর অন্ধকারে মিমের লাল ফিতা আর মায়ের চিঠি—দুটো চিহ্ন পেলেই মিলবে শেষ ঠিকানা!',
+    riddleBn: 'বড় পাড়ার গভীর অন্ধকারে মিতুর লাল ফিতা আর মায়ের চিঠি—দুটো চিহ্ন পেলেই মিলবে শেষ ঠিকানা!',
     initialBattery: 16,
     drainPerSecond: 0.82,
     teaStallCharge: 0,
@@ -228,6 +291,11 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     gridSize: 21,
     seed: 1091,
     loopExtraOpenings: 10,
+    hasRain: true,
+    hasPowerComeback: true,
+    dogCount: 3,
+    candleCount: 3,
+    npcs: ['grandma', 'rickshaw', 'guard'],
   },
 ];
 
@@ -249,6 +317,30 @@ export interface LevelItemSpawn {
   z: number;
 }
 
+export interface CandleSpawn {
+  id: string;
+  x: number;
+  z: number;
+}
+
+export interface NpcSpawn {
+  id: string;
+  kind: NpcKind;
+  labelBn: string;
+  lineId: string;
+  x: number;
+  z: number;
+}
+
+export interface DogSpawn {
+  id: string;
+  homeX: number;
+  homeZ: number;
+  patrolX: number;
+  patrolZ: number;
+  sleeping: boolean;
+}
+
 export interface ParsedLevel {
   config: LevelConfig;
   rows: number;
@@ -259,6 +351,9 @@ export interface ParsedLevel {
   teaStall: WorldPoint;
   rickshaws: WorldPoint[];
   items: LevelItemSpawn[];
+  candles: CandleSpawn[];
+  npcs: NpcSpawn[];
+  dogs: DogSpawn[];
   sisterSpots: WorldPoint[];
   chosenSister: WorldPoint;
   clueLineId: 'clue_north' | 'clue_south' | 'clue_east' | 'clue_west';
@@ -267,7 +362,6 @@ export interface ParsedLevel {
   worldToGrid: (x: number, z: number) => GridCoord;
 }
 
-// Deterministic fast PRNG (Mulberry32) so every level layout is reproducible & balanced
 function makeRng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -320,7 +414,6 @@ function bfsDistances(grid: string[], start: GridCoord): Map<string, number> {
   return dist;
 }
 
-// Generate a connected, looping Bangladeshi neighborhood alley grid using recursive backtracker + extra cross-lanes
 function generateNeighborhoodGrid(size: number, seed: number, extraOpenings: number): string[] {
   const rng = makeRng(seed);
   const grid: string[][] = Array.from({ length: size }, () => Array(size).fill('#'));
@@ -330,7 +423,6 @@ function generateNeighborhoodGrid(size: number, seed: number, extraOpenings: num
     grid[r][c] = '.';
   };
 
-  // Start DFS maze carving from odd coordinates near center
   const startR = center % 2 === 1 ? center : center - 1;
   const startC = center % 2 === 1 ? center : center - 1;
   const stack: GridCoord[] = [{ r: startR, c: startC }];
@@ -374,7 +466,6 @@ function generateNeighborhoodGrid(size: number, seed: number, extraOpenings: num
     }
   }
 
-  // Punch extra loops so neighborhoods feel like realistic interconnected alleys instead of dead-end corridors
   let punched = 0;
   let attempts = 0;
   while (punched < extraOpenings && attempts < 250) {
@@ -422,11 +513,9 @@ export function parseLevel(levelId: number, previousSisterIndex = -1): {
   const startR = center % 2 === 1 ? center : center - 1;
   const startC = center % 2 === 1 ? center : center - 1;
 
-  // Player spawns facing North directly toward the warm tea stall lantern!
   const spawnCoord: GridCoord = { r: startR + 1, c: startC };
   const teaCoord: GridCoord = { r: startR - 1, c: startC };
 
-  // Compute exact shortest-path distances from spawn to guarantee reachability
   const distMap = bfsDistances(grid, spawnCoord);
   const reachableCells: Array<{ r: number; c: number; dist: number }> = [];
   for (const [key, dist] of distMap.entries()) {
@@ -437,7 +526,6 @@ export function parseLevel(levelId: number, previousSisterIndex = -1): {
   }
   reachableCells.sort((a, b) => b.dist - a.dist);
 
-  // Pick 4 well-separated far hiding candidates for sister so every replay feels fresh
   const sisterCoords: GridCoord[] = [];
   for (const cell of reachableCells) {
     const tooClose = sisterCoords.some((sc) => Math.hypot(sc.r - cell.r, sc.c - cell.c) < Math.max(4, rows * 0.28));
@@ -461,7 +549,6 @@ export function parseLevel(levelId: number, previousSisterIndex = -1): {
   const teaStall = gridToWorld(teaCoord.r, teaCoord.c);
   const chosenSister = sisterSpots[sisterIndex];
 
-  // Place task item(s) at mid-range reachable cells distinct from spawn, tea stall, and sister
   const used = new Set<string>([
     `${spawnCoord.r},${spawnCoord.c}`,
     `${teaCoord.r},${teaCoord.c}`,
@@ -469,19 +556,21 @@ export function parseLevel(levelId: number, previousSisterIndex = -1): {
   ]);
 
   const rng = makeRng(config.seed + 77);
-  const midCells = reachableCells.filter(
-    (cell) => cell.dist >= 4 && cell.dist <= Math.max(9, Math.floor(rows * 0.9)) && !used.has(`${cell.r},${cell.c}`)
-  );
-  const items: LevelItemSpawn[] = config.items.map((def, idx) => {
-    const pool = midCells.length > 0 ? midCells : reachableCells;
-    let chosen = pool[Math.floor(rng() * pool.length)] || spawnCoord;
-    for (let tries = 0; tries < 20; tries++) {
-      const cand = pool[Math.floor(rng() * pool.length)];
-      if (cand && !used.has(`${cand.r},${cand.c}`)) {
-        chosen = cand;
-        break;
-      }
+  const pickFreeCell = (minDist: number, maxDist: number): GridCoord | null => {
+    const pool = reachableCells.filter(
+      (cell) => cell.dist >= minDist && cell.dist <= maxDist && !used.has(`${cell.r},${cell.c}`)
+    );
+    if (pool.length === 0) {
+      const fallback = reachableCells.filter((cell) => cell.dist >= 2 && !used.has(`${cell.r},${cell.c}`));
+      if (fallback.length === 0) return null;
+      return fallback[Math.floor(rng() * fallback.length)];
     }
+    return pool[Math.floor(rng() * pool.length)];
+  };
+
+  // Task items
+  const items: LevelItemSpawn[] = config.items.map((def, idx) => {
+    const chosen = pickFreeCell(4, Math.max(9, Math.floor(rows * 0.9))) || spawnCoord;
     used.add(`${chosen.r},${chosen.c}`);
     const wp = gridToWorld(chosen.r, chosen.c);
     return {
@@ -493,7 +582,70 @@ export function parseLevel(levelId: number, previousSisterIndex = -1): {
     };
   });
 
-  // Scatter parked rickshaws gracefully along reachable alley edges (never blocking narrow chokepoints)
+  // Collectible candles + matchboxes (always at least one fairly close so players learn the mechanic)
+  const candles: CandleSpawn[] = [];
+  for (let i = 0; i < config.candleCount; i++) {
+    const chosen = pickFreeCell(i === 0 ? 2 : 5, i === 0 ? 6 : Math.max(12, rows));
+    if (!chosen) continue;
+    used.add(`${chosen.r},${chosen.c}`);
+    const wp = gridToWorld(chosen.r, chosen.c);
+    candles.push({
+      id: `candle_${config.id}_${i}`,
+      x: wp.x,
+      z: wp.z,
+    });
+  }
+
+  // Clue-giving NPCs (grandma, rickshaw puller, night guard)
+  const npcs: NpcSpawn[] = [];
+  config.npcs.forEach((npcKind, idx) => {
+    const chosen = pickFreeCell(3 + idx * 2, Math.max(11, Math.floor(rows * 0.9)));
+    if (!chosen) return;
+    used.add(`${chosen.r},${chosen.c}`);
+    const wp = gridToWorld(chosen.r, chosen.c);
+    npcs.push({
+      id: `npc_${config.id}_${npcKind}`,
+      kind: npcKind,
+      labelBn: NPC_LABELS_BN[npcKind],
+      lineId: NPC_LINE_IDS[npcKind],
+      x: wp.x,
+      z: wp.z,
+    });
+  });
+
+  // Patrolling / sleeping alley dogs
+  const dogs: DogSpawn[] = [];
+  const adjDirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  for (let i = 0; i < config.dogCount; i++) {
+    const chosen = pickFreeCell(5, Math.max(14, rows));
+    if (!chosen) continue;
+    used.add(`${chosen.r},${chosen.c}`);
+    const home = gridToWorld(chosen.r, chosen.c);
+    let patrol = home;
+    for (const [dr, dc] of adjDirs) {
+      const nr = chosen.r + dr;
+      const nc = chosen.c + dc;
+      if (nr > 0 && nc > 0 && nr < rows - 1 && nc < cols - 1 && grid[nr][nc] === '.') {
+        patrol = gridToWorld(nr, nc);
+        break;
+      }
+    }
+    dogs.push({
+      id: `dog_${config.id}_${i}`,
+      homeX: home.x,
+      homeZ: home.z,
+      patrolX: patrol.x,
+      patrolZ: patrol.z,
+      sleeping: i % 2 === 1,
+    });
+  }
+
+  // Parked Rickshaws along reachable alley edges
   const rickshawCount = Math.min(5, Math.max(2, Math.floor(rows / 4)));
   const rickshaws: WorldPoint[] = [];
   for (const cell of reachableCells) {
@@ -526,6 +678,9 @@ export function parseLevel(levelId: number, previousSisterIndex = -1): {
       teaStall,
       rickshaws,
       items,
+      candles,
+      npcs,
+      dogs,
       sisterSpots,
       chosenSister,
       clueLineId: pickClueDirection(teaStall, chosenSister),

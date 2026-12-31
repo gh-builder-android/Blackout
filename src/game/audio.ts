@@ -1,5 +1,5 @@
 import { DIALOGUE_LINES, DialogueLine, SISTER_CALL_IDS } from './dialogue';
-import { TtsCacheClient } from './ttsClient';
+import { StaticVoiceCache } from './ttsClient';
 
 export interface SubtitlePayload {
   lineId: string;
@@ -30,9 +30,14 @@ export class GameAudioEngine {
   private voiceGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private brownNoiseBuffer: AudioBuffer | null = null;
-  private ttsCache = new TtsCacheClient();
+  private ttsCache = new StaticVoiceCache();
   private muted = false;
+  private soundEnabled = true;
+  private soundVolume = 0.85;
+  private voiceEnabled = true;
   private unlocked = false;
+  private rainGain: GainNode | null = null;
+  private rainActive = false;
 
   // Strict single-channel sequential voiceover queue so lines NEVER overlap
   private voiceQueue: QueuedVoice[] = [];
@@ -60,7 +65,7 @@ export class GameAudioEngine {
       this.ctx = new AudioCtx();
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.92;
+      this.masterGain.gain.value = this.getEffectiveMasterGain();
       this.masterGain.connect(this.ctx.destination);
 
       this.ambienceGain = this.ctx.createGain();
@@ -75,8 +80,12 @@ export class GameAudioEngine {
       this.cricketBedGain.gain.value = 0.3;
       this.cricketBedGain.connect(this.ambienceGain);
 
+      this.rainGain = this.ctx.createGain();
+      this.rainGain.gain.value = 0.0;
+      this.rainGain.connect(this.ambienceGain);
+
       this.voiceGain = this.ctx.createGain();
-      this.voiceGain.gain.value = 1.08;
+      this.voiceGain.gain.value = this.voiceEnabled ? 1.08 : 0;
       this.voiceGain.connect(this.masterGain);
 
       const sr = this.ctx.sampleRate;
@@ -224,14 +233,146 @@ export class GameAudioEngine {
       this.bedOscNodes.push(carrier, mod, slowSwell);
     });
 
+    // Continuous gentle rain bed (fades in smoothly on rainy levels)
+    if (this.noiseBuffer && this.rainGain) {
+      const rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = this.noiseBuffer;
+      rainSrc.loop = true;
+      const rainFilter = this.ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.value = 1850;
+      rainFilter.Q.value = 0.45;
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(this.rainGain);
+      rainSrc.start();
+      this.windNodes.push(rainSrc);
+      if (this.rainActive) {
+        this.rainGain.gain.setTargetAtTime(0.32, this.ctx.currentTime, 0.5);
+      }
+    }
+
     this.windNodes.push(breezeSrc, breezeLfo, breezeAmpLfo, airSrc, airLfo);
+  }
+
+  private getEffectiveMasterGain(): number {
+    if (this.muted || !this.soundEnabled) return 0;
+    return Math.max(0, Math.min(1, this.soundVolume));
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.92, this.ctx.currentTime, 0.05);
+      this.masterGain.gain.setTargetAtTime(this.getEffectiveMasterGain(), this.ctx.currentTime, 0.05);
     }
+  }
+
+  applySettings(soundEnabled: boolean, soundVolume: number, voiceEnabled: boolean): void {
+    this.soundEnabled = soundEnabled;
+    this.soundVolume = Math.max(0, Math.min(1, soundVolume));
+    this.voiceEnabled = voiceEnabled;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.getEffectiveMasterGain(), this.ctx.currentTime, 0.05);
+    }
+    if (this.voiceGain && this.ctx) {
+      this.voiceGain.gain.setTargetAtTime(voiceEnabled ? 1.08 : 0, this.ctx.currentTime, 0.05);
+    }
+    if (!voiceEnabled && this.activeSource) {
+      try {
+        this.activeSource.stop();
+      } catch {
+        // ignore
+      }
+      this.activeSource = null;
+    }
+  }
+
+  setRainActive(active: boolean): void {
+    this.rainActive = active;
+    if (this.rainGain && this.ctx) {
+      this.rainGain.gain.setTargetAtTime(active ? 0.34 : 0.0, this.ctx.currentTime, 0.7);
+    }
+  }
+
+  playThunder(): void {
+    if (!this.ctx || !this.masterGain || !this.brownNoiseBuffer || this.muted || !this.soundEnabled) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(160, now);
+    lp.frequency.exponentialRampToValueAtTime(52, now + 2.8);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.42, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 3.1);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 3.2);
+  }
+
+  playDogBarkClose(): void {
+    if (!this.ctx || !this.masterGain || this.muted || !this.soundEnabled) return;
+    const now = this.ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const t = now + i * 0.24;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(340, t);
+      osc.frequency.exponentialRampToValueAtTime(135, t + 0.15);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 540;
+      bp.Q.value = 1.4;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.19);
+    }
+  }
+
+  playPowerEvent(isOn: boolean): void {
+    if (!this.ctx || !this.masterGain || this.muted || !this.soundEnabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isOn ? 110 : 280, now);
+    osc.frequency.exponentialRampToValueAtTime(isOn ? 440 : 62, now + 0.52);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.65);
+  }
+
+  playCandleStrike(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || !this.soundEnabled) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2200, now);
+    hp.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.3);
   }
 
   setPaused(paused: boolean): void {
@@ -636,7 +777,7 @@ export class GameAudioEngine {
       }
     };
 
-    if (!this.ctx || !this.voiceGain || this.muted) {
+    if (!this.ctx || !this.voiceGain || this.muted || !this.soundEnabled || !this.voiceEnabled) {
       this.queueTimer = window.setTimeout(() => {
         this.queueTimer = null;
         finishWithDelay(280);

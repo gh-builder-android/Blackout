@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ItemKind } from './levels';
+import { ItemKind, NpcKind } from './levels';
 import { NeighborhoodTextures } from './textures';
 
 export interface CharacterRig {
@@ -30,11 +30,36 @@ export interface SisterRig {
 export interface TeaStallRig {
   root: THREE.Group;
   lanternLight: THREE.PointLight;
+  signLight: THREE.PointLight;
+  signMaterial: THREE.MeshStandardMaterial;
   lanternFlame: THREE.Mesh;
   lanternHalo: THREE.Sprite;
   shopkeeperBody: THREE.Group;
   shopkeeperHead: THREE.Group;
   lanternGroup: THREE.Group;
+}
+
+export interface DogRig {
+  root: THREE.Group;
+  body: THREE.Group;
+  head: THREE.Group;
+  tail: THREE.Group;
+  legs: THREE.Group[];
+  eyes: THREE.Mesh[];
+}
+
+export interface NpcRig {
+  root: THREE.Group;
+  body: THREE.Group;
+  head: THREE.Group;
+  kind: NpcKind;
+}
+
+export interface PlayerCandleRig {
+  group: THREE.Group;
+  light: THREE.PointLight;
+  flame: THREE.Mesh;
+  halo: THREE.Sprite;
 }
 
 function addContactShadow(parent: THREE.Group, tex: THREE.Texture, radiusX: number, radiusZ: number, opacity = 0.5) {
@@ -158,14 +183,14 @@ export function buildTinHouse(
   winFrame.position.set(winX, winY, depth / 2 + 0.03);
   group.add(winFrame);
 
-  const winPaneMat = hasWarmWindow
-    ? new THREE.MeshStandardMaterial({
-        color: 0x5c3614,
-        emissive: 0xd97b29,
-        emissiveIntensity: 0.75,
-        roughness: 0.35,
-      })
-    : new THREE.MeshStandardMaterial({ color: 0x111622, roughness: 0.28, metalness: 0.15 });
+  const winPaneMat = new THREE.MeshStandardMaterial({
+    color: hasWarmWindow ? 0x6b3e16 : 0x1a2230,
+    emissive: hasWarmWindow ? 0xe0822a : 0xffbe66,
+    emissiveIntensity: hasWarmWindow ? 0.78 : 0.0,
+    roughness: 0.32,
+    metalness: 0.08,
+  });
+  winPaneMat.userData = { isHouseWindow: true, baseWarm: hasWarmWindow };
   const winPane = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.05), winPaneMat);
   winPane.position.set(winX, winY, depth / 2 + 0.045);
   group.add(winPane);
@@ -220,18 +245,44 @@ export function buildTeaStall(textures: NeighborhoodTextures, lit: boolean): Tea
   roof.castShadow = true;
   root.add(roof);
 
-  // Signboard ("মামার চায়ের দোকান")
-  const sign = new THREE.Mesh(
-    new THREE.BoxGeometry(2.2, 0.62, 0.06),
-    new THREE.MeshStandardMaterial({
-      map: textures.teaSign,
-      roughness: 0.55,
-      emissive: 0x3b260c,
-      emissiveIntensity: lit ? 0.32 : 0.02,
-    })
+  // Prominent unobstructed signboard ("মামার চায়ের দোকান") mounted cleanly in front of & above roof overhang
+  const signFrameMat = new THREE.MeshStandardMaterial({ color: 0x452c16, roughness: 0.72, metalness: 0.18 });
+  const signFaceMat = new THREE.MeshStandardMaterial({
+    map: textures.teaSign,
+    emissiveMap: textures.teaSign,
+    emissive: 0xffe49e,
+    emissiveIntensity: lit ? 0.92 : 0.42,
+    roughness: 0.42,
+    metalness: 0.05,
+  });
+  // Support posts lifting banner cleanly above the sloped corrugated roof front edge
+  for (const bx of [-1.25, 1.25]) {
+    const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.88, 0.08), signFrameMat);
+    bracket.position.set(bx, 2.52, 1.38);
+    root.add(bracket);
+  }
+  const signBacking = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.82, 0.09), signFrameMat);
+  signBacking.position.set(0, 2.74, 1.44);
+  root.add(signBacking);
+  const signFront = new THREE.Mesh(new THREE.PlaneGeometry(3.04, 0.74), signFaceMat);
+  signFront.position.set(0, 2.74, 1.495);
+  root.add(signFront);
+  const signBack = new THREE.Mesh(new THREE.PlaneGeometry(3.04, 0.74), signFaceMat);
+  signBack.rotation.y = Math.PI;
+  signBack.position.set(0, 2.74, 1.385);
+  root.add(signBack);
+
+  // Soft dedicated front signboard lamp so text pops vividly from afar in the dark alley
+  const signBulb = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 8, 8),
+    new THREE.MeshBasicMaterial({ color: lit ? 0xfff3c4 : 0x5c5346 })
   );
-  sign.position.set(0, 2.26, 1.12);
-  root.add(sign);
+  signBulb.position.set(0, 3.22, 1.66);
+  root.add(signBulb);
+  const signLight = new THREE.PointLight(0xffcf7a, lit ? 5.5 : 1.4, 7.5, 1.5);
+  signLight.position.set(0, 3.12, 2.08);
+  signLight.castShadow = false;
+  root.add(signLight);
 
   // Wooden serving counter
   const counterBase = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.92, 0.65), woodMat);
@@ -411,6 +462,8 @@ export function buildTeaStall(textures: NeighborhoodTextures, lit: boolean): Tea
   return {
     root,
     lanternLight,
+    signLight,
+    signMaterial: signFaceMat,
     lanternFlame,
     lanternHalo,
     shopkeeperBody,
@@ -732,7 +785,7 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
   };
 }
 
-// Little sister (ছোট বোন - মিম) wearing warm marigold/crimson jama with articulated elbow wave
+// Little sister (ছোট বোন - মিতু) wearing warm marigold/crimson jama with articulated elbow wave
 export function buildSister(textures: NeighborhoodTextures): SisterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -1043,4 +1096,317 @@ export function buildTaskItem(kind: ItemKind, textures: NeighborhoodTextures): T
 
   addContactShadow(group, textures.contactShadow, 0.36, 0.36, 0.45);
   return group;
+}
+
+// Collectible candle + matchbox bundle (মোমবাতি ও দিয়াশলাই) saving phone battery
+export function buildCandlePickup(textures: NeighborhoodTextures): THREE.Group {
+  const group = new THREE.Group();
+  const saucerMat = new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.45, metalness: 0.25 });
+  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.05, 14), saucerMat);
+  saucer.position.y = 0.04;
+  group.add(saucer);
+
+  const floatRoot = new THREE.Group();
+  floatRoot.position.y = 0.22;
+  floatRoot.name = 'candleMesh';
+  group.add(floatRoot);
+
+  const waxMat = new THREE.MeshStandardMaterial({
+    color: 0xfff5de,
+    emissive: 0x70511c,
+    emissiveIntensity: 0.45,
+    roughness: 0.55,
+  });
+  const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.072, 0.34, 12), waxMat);
+  candle.position.set(-0.04, 0.04, 0);
+  floatRoot.add(candle);
+
+  const flame = new THREE.Mesh(
+    new THREE.SphereGeometry(0.036, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffd268 })
+  );
+  flame.scale.set(0.75, 1.5, 0.75);
+  flame.position.set(-0.04, 0.25, 0);
+  floatRoot.add(flame);
+
+  const matchbox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.18, 0.07, 0.12),
+    new THREE.MeshStandardMaterial({ map: textures.matchbox, emissive: 0x5c2e0a, emissiveIntensity: 0.5, roughness: 0.5 })
+  );
+  matchbox.position.set(0.12, -0.09, 0.06);
+  matchbox.rotation.y = 0.45;
+  floatRoot.add(matchbox);
+
+  const glint = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: textures.radialGlow,
+      color: 0xffc864,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  glint.scale.set(1.25, 1.25, 1);
+  glint.position.set(0, 0.45, 0);
+  glint.name = 'candleGlint';
+  group.add(glint);
+
+  addContactShadow(group, textures.contactShadow, 0.34, 0.34, 0.45);
+  return group;
+}
+
+// Handheld warm candle light attached to the player's left hand
+export function buildPlayerCandle(textures: NeighborhoodTextures): PlayerCandleRig {
+  const group = new THREE.Group();
+  const wax = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.03, 0.18, 8),
+    new THREE.MeshStandardMaterial({ color: 0xfff5db, roughness: 0.55 })
+  );
+  wax.position.y = -0.06;
+  group.add(wax);
+
+  const flame = new THREE.Mesh(
+    new THREE.SphereGeometry(0.026, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xffdf7a })
+  );
+  flame.scale.set(0.75, 1.45, 0.75);
+  flame.position.y = 0.055;
+  group.add(flame);
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: textures.radialGlow,
+      color: 0xffb347,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  halo.scale.set(0.75, 0.75, 1);
+  halo.position.y = 0.055;
+  group.add(halo);
+
+  const light = new THREE.PointLight(0xffa947, 0, 12.5, 1.55);
+  light.position.y = 0.08;
+  light.castShadow = false;
+  group.add(light);
+
+  group.visible = false;
+  return { group, light, flame, halo };
+}
+
+// Patrolling / sleeping neighborhood alley dog (পাড়ার কুকুর)
+export function buildAlleyDog(textures: NeighborhoodTextures): DogRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const furMat = new THREE.MeshStandardMaterial({ color: 0x8b623c, roughness: 0.86, metalness: 0.02 });
+  const darkFur = new THREE.MeshStandardMaterial({ color: 0x523620, roughness: 0.9 });
+  const bellyMat = new THREE.MeshStandardMaterial({ color: 0xb9966e, roughness: 0.85 });
+
+  // Torso (facing +Z)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.68), furMat);
+  torso.position.y = 0.44;
+  torso.castShadow = true;
+  body.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.26), bellyMat);
+  chest.position.set(0, 0.41, 0.22);
+  body.add(chest);
+
+  const head = new THREE.Group();
+  head.position.set(0, 0.56, 0.36);
+  body.add(head);
+
+  const skull = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.21, 0.24), furMat);
+  head.add(skull);
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.18), darkFur);
+  snout.position.set(0, -0.04, 0.16);
+  head.add(snout);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+  nose.position.set(0, -0.015, 0.25);
+  head.add(nose);
+
+  for (const s of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.08), darkFur);
+    ear.position.set(s * 0.11, 0.09, -0.02);
+    ear.rotation.z = s * -0.25;
+    head.add(ear);
+  }
+
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe488 });
+  const eyes: THREE.Mesh[] = [];
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 6), eyeMat.clone());
+    eye.position.set(s * 0.068, 0.035, 0.12);
+    head.add(eye);
+    eyes.push(eye);
+  }
+
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.54, -0.34);
+  const tailMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.34, 6), darkFur);
+  tailMesh.position.set(0, 0.12, -0.06);
+  tailMesh.rotation.x = -0.6;
+  tail.add(tailMesh);
+  body.add(tail);
+
+  const legPos: Array<[number, number]> = [
+    [-0.11, 0.24],
+    [0.11, 0.24],
+    [-0.11, -0.24],
+    [0.11, -0.24],
+  ];
+  const legs = legPos.map(([lx, lz]) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(lx, 0.34, lz);
+    const legMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.034, 0.34, 6), darkFur);
+    legMesh.position.y = -0.17;
+    legPivot.add(legMesh);
+    body.add(legPivot);
+    return legPivot;
+  });
+
+  addContactShadow(root, textures.contactShadow, 0.42, 0.55, 0.48);
+  return { root, body, head, tail, legs, eyes };
+}
+
+// Helpful neighborhood NPCs: grandma (দাদি), rickshaw puller (রিকশাওয়ালা), night guard (পাহারাদার)
+export function buildNpc(kind: NpcKind, textures: NeighborhoodTextures): NpcRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: kind === 'grandma' ? 0x996d52 : kind === 'rickshaw' ? 0x805136 : 0x8b5d40,
+    roughness: 0.72,
+  });
+  const hairMat = new THREE.MeshStandardMaterial({ color: kind === 'grandma' ? 0xdad5cd : 0x1e1a18, roughness: 0.88 });
+  const eyeWhite = new THREE.MeshBasicMaterial({ color: 0xf4eee6 });
+  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x151210 });
+
+  if (kind === 'grandma') {
+    const sareeMat = new THREE.MeshStandardMaterial({ color: 0x8f2e3b, roughness: 0.82 });
+    const borderMat = new THREE.MeshStandardMaterial({ color: 0xf2e4cc, roughness: 0.78 });
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 0.92, 12), sareeMat);
+    skirt.position.y = 0.46;
+    skirt.castShadow = true;
+    body.add(skirt);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.46, 0.24), borderMat);
+    torso.position.y = 1.08;
+    body.add(torso);
+    const shawl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.28), sareeMat);
+    shawl.position.set(0, 1.24, 0.02);
+    body.add(shawl);
+    // Walking cane
+    const cane = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.018, 0.96, 6),
+      new THREE.MeshStandardMaterial({ color: 0x4f3520, roughness: 0.8 })
+    );
+    cane.position.set(0.28, 0.48, 0.16);
+    body.add(cane);
+  } else if (kind === 'rickshaw') {
+    const lungiMat = new THREE.MeshStandardMaterial({ color: 0x265947, roughness: 0.86 });
+    const vestMat = new THREE.MeshStandardMaterial({ color: 0x3b728c, roughness: 0.82 });
+    const gamchaMat = new THREE.MeshStandardMaterial({ color: 0xd9483b, roughness: 0.82 });
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.22, 0.86, 10), lungiMat);
+    lower.position.y = 0.43;
+    body.add(lower);
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.25), vestMat);
+    torso.position.y = 1.12;
+    torso.castShadow = true;
+    body.add(torso);
+    const gamcha = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.34, 0.32), gamchaMat);
+    gamcha.position.set(0.2, 1.26, 0.02);
+    body.add(gamcha);
+  } else {
+    // Night guard (পাহারাদার) with khaki uniform & bamboo lathi
+    const khakiMat = new THREE.MeshStandardMaterial({ color: 0x7c7050, roughness: 0.85 });
+    const darkBelt = new THREE.MeshStandardMaterial({ color: 0x2a241e, roughness: 0.65 });
+    for (const sx of [-0.11, 0.11]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.068, 0.82, 8), khakiMat);
+      leg.position.set(sx, 0.41, 0);
+      body.add(leg);
+    }
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.26), khakiMat);
+    torso.position.y = 1.12;
+    torso.castShadow = true;
+    body.add(torso);
+    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.28), darkBelt);
+    belt.position.y = 0.86;
+    body.add(belt);
+    const lathi = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.028, 1.55, 6),
+      new THREE.MeshStandardMaterial({ color: 0x997947, roughness: 0.8 })
+    );
+    lathi.position.set(0.32, 0.78, 0.14);
+    lathi.rotation.z = -0.12;
+    body.add(lathi);
+  }
+
+  const head = new THREE.Group();
+  head.position.y = kind === 'grandma' ? 1.46 : 1.58;
+  body.add(head);
+
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 12, 10), skinMat);
+  head.add(skull);
+  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.162, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+  hairCap.position.y = 0.02;
+  head.add(hairCap);
+  if (kind === 'grandma') {
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), hairMat);
+    bun.position.set(0, 0.02, -0.16);
+    head.add(bun);
+  } else if (kind === 'guard') {
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.165, 0.175, 0.1, 10),
+      new THREE.MeshStandardMaterial({ color: 0x4d4a3a, roughness: 0.78 })
+    );
+    cap.position.y = 0.12;
+    head.add(cap);
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.025, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0x26241d, roughness: 0.5 })
+    );
+    visor.position.set(0, 0.08, 0.14);
+    head.add(visor);
+  } else if (kind === 'rickshaw') {
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.152, 0.024, 6, 14),
+      new THREE.MeshStandardMaterial({ color: 0xd9483b, roughness: 0.8 })
+    );
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 0.06;
+    head.add(band);
+  }
+
+  for (const sx of [-0.052, 0.052]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 8), eyeWhite);
+    eye.position.set(sx, 0.02, 0.14);
+    head.add(eye);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.011, 6, 6), pupilMat);
+    pupil.position.set(sx, 0.02, 0.154);
+    head.add(pupil);
+  }
+
+  // Subtle warm lantern dot beside NPC so players notice them at night
+  const npcGlow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: textures.radialGlow,
+      color: kind === 'guard' ? 0xaad4ff : 0xffcf7a,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  npcGlow.scale.set(1.1, 1.1, 1);
+  npcGlow.position.set(0, 1.15, 0.25);
+  root.add(npcGlow);
+
+  addContactShadow(root, textures.contactShadow, 0.38, 0.38, 0.48);
+  return { root, body, head, kind };
 }

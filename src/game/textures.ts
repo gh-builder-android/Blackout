@@ -308,22 +308,80 @@ export function createNeighborhoodTextures(maxAnisotropy: number): NeighborhoodT
   mCtx.fill();
   const matchbox = applyTextureDefaults(mCanvas, true, maxAnisotropy, 1, 1);
 
-  // 7. Tea stall signboard ("চা-নাস্তা")
+  // 7. High-contrast glowing Tea Stall Banner ("মামার চায়ের দোকান")
   const sCanvas = document.createElement('canvas');
-  sCanvas.width = 512;
-  sCanvas.height = 160;
+  sCanvas.width = 1024;
+  sCanvas.height = 256;
   const sCtx = sCanvas.getContext('2d')!;
-  sCtx.fillStyle = '#244b3c';
-  sCtx.fillRect(0, 0, 512, 160);
-  sCtx.strokeStyle = '#f2b705';
-  sCtx.lineWidth = 10;
-  sCtx.strokeRect(8, 8, 496, 144);
-  sCtx.fillStyle = '#fff0b3';
-  sCtx.font = 'bold 74px "Hind Siliguri", sans-serif';
+  const bgGrad = sCtx.createLinearGradient(0, 0, 0, 256);
+  bgGrad.addColorStop(0, '#143c2e');
+  bgGrad.addColorStop(0.5, '#1d543f');
+  bgGrad.addColorStop(1, '#102e23');
+  sCtx.fillStyle = bgGrad;
+  sCtx.fillRect(0, 0, 1024, 256);
+
+  // Bold heritage double gold & crimson border frame
+  sCtx.strokeStyle = '#ffd15c';
+  sCtx.lineWidth = 14;
+  sCtx.strokeRect(10, 10, 1004, 236);
+  sCtx.strokeStyle = '#e04f3e';
+  sCtx.lineWidth = 6;
+  sCtx.strokeRect(24, 24, 976, 208);
+
+  // Decorative steaming tea cups on left and right
+  const drawTeaCupIcon = (cx: number, cy: number) => {
+    sCtx.save();
+    sCtx.translate(cx, cy);
+    // Steam wisps
+    sCtx.strokeStyle = 'rgba(255, 245, 200, 0.85)';
+    sCtx.lineWidth = 4;
+    sCtx.lineCap = 'round';
+    for (const sx of [-12, 0, 12]) {
+      sCtx.beginPath();
+      sCtx.moveTo(sx, -22);
+      sCtx.quadraticCurveTo(sx - 6, -34, sx + 4, -46);
+      sCtx.stroke();
+    }
+    // Cup & saucer
+    sCtx.fillStyle = '#ffd87a';
+    sCtx.beginPath();
+    sCtx.roundRect(-24, -14, 48, 34, [4, 4, 16, 16]);
+    sCtx.fill();
+    sCtx.fillStyle = '#c84b28';
+    sCtx.fillRect(-18, -10, 36, 8);
+    sCtx.strokeStyle = '#ffd87a';
+    sCtx.lineWidth = 5;
+    sCtx.beginPath();
+    sCtx.arc(24, 2, 10, -Math.PI / 2, Math.PI / 2);
+    sCtx.stroke();
+    sCtx.fillStyle = '#fff3cf';
+    sCtx.beginPath();
+    sCtx.ellipse(0, 24, 34, 7, 0, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.restore();
+  };
+  drawTeaCupIcon(96, 134);
+  drawTeaCupIcon(928, 134);
+
+  // Crisp bright headline with subtle drop shadow for night readability
   sCtx.textAlign = 'center';
   sCtx.textBaseline = 'middle';
-  sCtx.fillText('মামার চায়ের দোকান', 256, 82);
+  sCtx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+  sCtx.shadowBlur = 10;
+  sCtx.shadowOffsetY = 4;
+  sCtx.fillStyle = '#fff8d6';
+  sCtx.font = 'bold 90px "Hind Siliguri", sans-serif';
+  sCtx.fillText('মামার চায়ের দোকান', 512, 106);
+
+  sCtx.shadowBlur = 4;
+  sCtx.shadowOffsetY = 2;
+  sCtx.fillStyle = '#ffd66e';
+  sCtx.font = 'bold 40px "Hind Siliguri", sans-serif';
+  sCtx.fillText('গরম চা  •  বিস্কুট  •  ফোন চার্জ', 512, 186);
+
   const teaSign = applyTextureDefaults(sCanvas, true, maxAnisotropy, 1, 1);
+  teaSign.wrapS = THREE.ClampToEdgeWrapping;
+  teaSign.wrapT = THREE.ClampToEdgeWrapping;
 
   // 8. Soft radial glow (for fireflies & lantern halo)
   const rgCanvas = document.createElement('canvas');

@@ -2,20 +2,28 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  CloudRain,
   Compass,
+  Flame,
   Flashlight,
   FlashlightOff,
+  Footprints,
   Lock,
   Pause,
   Play,
   RotateCcw,
+  Settings,
   Sparkles,
+  Star,
   Volume2,
   VolumeX,
+  X,
+  Zap,
 } from 'lucide-react';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { LEVEL_CONFIGS } from './game/levels';
 import { CAMERA_LABELS_BN, HudSnapshot, LoadsheddingEngine } from './game/LoadsheddingEngine';
+import { DEFAULT_SETTINGS, GraphicsQuality } from './game/progress';
 
 function formatBanglaNumber(n: number): string {
   const digits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
@@ -29,6 +37,12 @@ function formatTimeBn(seconds: number): string {
   return `${formatBanglaNumber(m)}:${rem < 10 ? '০' : ''}${formatBanglaNumber(rem)}`;
 }
 
+const QUALITY_OPTIONS: Array<{ id: GraphicsQuality; label: string; descBn: string }> = [
+  { id: 'low', label: 'Low', descBn: 'ফাস্ট (হালকা ফোন)' },
+  { id: 'medium', label: 'Medium', descBn: 'ব্যালেন্সড' },
+  { id: 'high', label: 'High', descBn: 'হাই কোয়ালিটি' },
+];
+
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   levelId: 1,
@@ -38,6 +52,13 @@ const INITIAL_HUD: HudSnapshot = {
   cameraMode: 'third',
   battery: 18,
   torchOn: true,
+  running: false,
+  candlesCount: 0,
+  candleActive: false,
+  candleSecondsLeft: 0,
+  powerComebackSeconds: 0,
+  isRaining: false,
+  dogChasing: false,
   timeRemaining: null,
   elapsedSeconds: 0,
   chargeUsed: false,
@@ -49,9 +70,25 @@ const INITIAL_HUD: HudSnapshot = {
   gameOverReason: null,
   muted: false,
   subtitle: null,
-  progress: { unlockedLevel: 1, completedLevels: [], bestTimes: {} },
+  progress: { unlockedLevel: 1, completedLevels: [], bestTimes: {}, bestStars: {} },
+  settings: { ...DEFAULT_SETTINGS },
   unlockedNextLevel: false,
+  earnedStars: 0,
 };
+
+function StarRow({ count, size = 'sm' }: { count: number; size?: 'sm' | 'lg' }) {
+  const cls = size === 'lg' ? 'h-7 w-7' : 'h-3.5 w-3.5';
+  return (
+    <div className="flex items-center justify-center gap-0.5" aria-label={`${count} stars`}>
+      {[1, 2, 3].map((i) => (
+        <Star
+          key={i}
+          className={`${cls} ${i <= count ? 'fill-[#ffd15c] text-[#ffd15c]' : 'text-[#4c5568]'}`}
+        />
+      ))}
+    </div>
+  );
+}
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -59,6 +96,7 @@ export default function App() {
   const swipePointerIdRef = useRef<number | null>(null);
   const swipeLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -95,6 +133,7 @@ export default function App() {
 
   const batteryPct = Math.max(0, Math.round(hud.battery));
   const batteryColor = batteryPct <= 5 ? '#ef5350' : batteryPct <= 11 ? '#f5a623' : '#f2c96b';
+  const hasCandleOption = hud.candlesCount > 0 || hud.candleSecondsLeft > 0 || hud.candleActive;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#070a12] text-[#f3efe6]">
@@ -112,58 +151,70 @@ export default function App() {
         />
       )}
 
-      {/* TITLE SCREEN */}
+      {/* TITLE SCREEN — positioned cleanly at top & bottom so tea stall banner shines clearly in center! */}
       {hud.phase === 'title' && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-between safe-top safe-bottom px-5">
-          <div className="mt-8 sm:mt-12 flex flex-col items-center text-center">
-            <svg width="46" height="58" viewBox="0 0 46 58" className="mb-3" aria-hidden="true">
-              <path d="M16 14 C16 5, 30 5, 30 14" stroke="#d9b574" strokeWidth="2.5" fill="none" />
-              <path d="M13 18 L33 18 L29 12 L17 12 Z" fill="#2c3340" stroke="#d9b574" strokeWidth="1.5" />
-              <rect x="14" y="18" width="18" height="24" rx="5" fill="rgba(255, 190, 95, 0.24)" stroke="#f0c473" strokeWidth="1.8" />
-              <path d="M23 23 C27 28, 28 34, 23 38 C18 34, 19 28, 23 23 Z" fill="#ffb84d" />
-              <path d="M23 28 C25 31, 25 34, 23 36 C21 34, 21 31, 23 28 Z" fill="#fff6cc" />
-              <path d="M11 42 L35 42 L32 50 L14 50 Z" fill="#252c38" stroke="#d9b574" strokeWidth="1.5" />
-            </svg>
+          <div className="mt-3 sm:mt-5 flex flex-col items-center text-center">
             <h1
-              className="text-5xl sm:text-6xl font-bold tracking-wide text-[#fff4d6]"
-              style={{ textShadow: '0 4px 28px rgba(0,0,0,0.88), 0 0 22px rgba(255, 165, 65, 0.28)' }}
+              className="text-4xl sm:text-5xl font-bold tracking-wide text-[#fff4d6]"
+              style={{ textShadow: '0 4px 24px rgba(0,0,0,0.92), 0 0 18px rgba(255, 165, 65, 0.3)' }}
             >
               লোডশেডিং
             </h1>
-            <p className="mt-2 max-w-md text-sm sm:text-base text-[#e6d7b9]/90" style={{ textShadow: '0 2px 10px rgba(0,0,0,0.9)' }}>
-              ১০ রাতের অন্ধকার পাড়ার গলিতে হারিয়ে যাওয়া ছোট বোনকে খুঁজে আনো
+            <p className="mt-1 max-w-md text-xs sm:text-sm text-[#f0e3c6]/95" style={{ textShadow: '0 2px 10px rgba(0,0,0,0.95)' }}>
+              অন্ধকার পাড়ার ১০ রাতে হারিয়ে যাওয়া ছোট বোন মিতুকে খুঁজে আনো
             </p>
           </div>
 
-          <div className="mb-6 sm:mb-10 flex flex-col items-center gap-3 pointer-events-auto">
-            <button
-              type="button"
-              onClick={() => engineRef.current?.openLevelSelect()}
-              className="min-h-[54px] min-w-[200px] cursor-pointer rounded-xl border border-[#ffd88a]/80 bg-[#d98a2b] px-10 py-3.5 text-lg font-bold tracking-wider text-[#140e06] shadow-[0_8px_28px_rgba(0,0,0,0.65)] transition-transform active:scale-95 hover:bg-[#ea9b3a]"
-            >
-              Start
-            </button>
-            <p className="text-xs sm:text-sm text-[#cfc8ba]/85" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}>
-              বাম পাশে হাঁটা · ডান পাশে ঘুরিয়ে দেখা · সাউন্ড চালু হবে
+          <div className="mb-4 sm:mb-7 flex flex-col items-center gap-2.5 pointer-events-auto">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => engineRef.current?.openLevelSelect()}
+                className="min-h-[52px] min-w-[175px] cursor-pointer rounded-xl border border-[#ffd88a]/85 bg-[#d98a2b] px-8 py-3 text-lg font-bold tracking-wider text-[#140e06] shadow-[0_8px_28px_rgba(0,0,0,0.7)] transition-transform active:scale-95 hover:bg-[#ea9b3a]"
+              >
+                Start
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex min-h-[52px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#f2c16b]/45 bg-[#0e1524]/90 px-4 text-sm font-semibold text-[#f3efe6] shadow-lg transition-transform active:scale-95 hover:border-[#f2c16b]"
+              >
+                <Settings className="h-4 w-4 text-[#f2c96b]" />
+                <span>Settings</span>
+              </button>
+            </div>
+            <p className="text-[11px] sm:text-xs text-[#dfd7c8]/90" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}>
+              বাম পাশে হাঁটা · ডান পাশে ঘুরিয়ে দেখা · সাউন্ড ও ভয়েস সেটিংসে বদলাতে পারবে
             </p>
           </div>
         </div>
       )}
 
-      {/* LEVEL SELECT (1..10 Progressive Unlocks with saved progress) */}
+      {/* LEVEL SELECT (1..10 Progressive Unlocks with stars & saved progress) */}
       {hud.phase === 'level_select' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060911]/86 px-3 sm:px-5 safe-top safe-bottom">
           <div className="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-2xl border border-[#f2c16b]/30 bg-[#0d1320]/96 p-4 sm:p-6 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-xl sm:text-2xl font-bold text-[#fff1cc]">লোডশেডিং — লেভেল ১ থেকে ১০</h2>
                 <p className="text-[11px] sm:text-xs text-[#cfc6b4]">
                   একটা লেভেল জিতলে পরেরটা খুলবে · অগ্রগতি সেভ থাকবে ({formatBanglaNumber(hud.progress.completedLevels.length)}/১০ সম্পন্ন)
                 </p>
               </div>
-              <span className="shrink-0 rounded-lg border border-[#f2c16b]/30 bg-[#182032] px-2.5 py-1 text-[11px] font-semibold text-[#f2c96b] tabular-nums">
-                খোলা: {formatBanglaNumber(hud.progress.unlockedLevel)}/১০
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 rounded-lg border border-[#f2c16b]/30 bg-[#182032] px-2.5 py-1 text-[11px] font-semibold text-[#f2c96b] tabular-nums">
+                  খোলা: {formatBanglaNumber(hud.progress.unlockedLevel)}/১০
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-[#f2c16b]/35 bg-[#182032] px-2.5 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]"
+                >
+                  <Settings className="h-3.5 w-3.5 text-[#f2c96b]" />
+                  <span>Settings</span>
+                </button>
+              </div>
             </div>
 
             {hud.subtitle && (
@@ -178,6 +229,7 @@ export default function App() {
                 const unlocked = cfg.id <= hud.progress.unlockedLevel;
                 const completed = hud.progress.completedLevels.includes(cfg.id);
                 const best = hud.progress.bestTimes[cfg.id];
+                const stars = hud.progress.bestStars[cfg.id] || 0;
                 return (
                   <div
                     key={cfg.id}
@@ -207,12 +259,20 @@ export default function App() {
                       <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[#d4cbb8]">
                         {cfg.taskTitleBn}
                       </p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] text-[#aeb6c6] tabular-nums">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#aeb6c6] tabular-nums">
                         <span>{formatBanglaNumber(cfg.gridSize)}×{formatBanglaNumber(cfg.gridSize)}</span>
                         {cfg.teaStallCharge > 0 && <span>+{formatBanglaNumber(cfg.teaStallCharge)}%</span>}
+                        {cfg.hasRain && <CloudRain className="h-3 w-3 text-[#8dc2ff]" />}
                         {cfg.timeLimitSeconds !== null && <span>{formatTimeBn(cfg.timeLimitSeconds)}</span>}
-                        {best !== undefined && <span className="text-[#6ed4a0]">সেরা {formatTimeBn(best)}</span>}
                       </div>
+                      {completed && (
+                        <div className="mt-1.5 flex items-center justify-between gap-1">
+                          <StarRow count={stars} />
+                          {best !== undefined && (
+                            <span className="text-[10px] text-[#6ed4a0] tabular-nums">{formatTimeBn(best)}</span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <button
@@ -243,9 +303,9 @@ export default function App() {
           {/* Top Bar + Compact Subtitle Strip tucked underneath */}
           <div className="flex flex-col gap-1.5">
             <div className="flex items-start justify-between gap-2">
-              {/* Left cluster: Battery + Level + Timer + Task */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#f2c16b]/25 bg-[#090e19]/84 px-2.5 sm:px-3 py-1.5 sm:py-2">
+              {/* Left cluster: Battery + Level + Timer + Task + Power/Rain */}
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#f2c16b]/25 bg-[#090e19]/86 px-2.5 sm:px-3 py-1.5 sm:py-2">
                   <div className="flex items-center gap-1.5">
                     <svg width="26" height="13" viewBox="0 0 28 14" aria-hidden="true">
                       <rect x="1" y="1" width="23" height="12" rx="2.5" fill="none" stroke="#d9d0be" strokeWidth="1.5" />
@@ -274,54 +334,77 @@ export default function App() {
                       </span>
                     </>
                   )}
+
+                  {hud.isRaining && <CloudRain className="h-3.5 w-3.5 text-[#8dc2ff]" />}
                 </div>
 
-                {/* Compact Task / Clue badge */}
-                <div className="inline-flex w-fit max-w-[68vw] items-center gap-1.5 rounded-lg border border-[#f2c16b]/28 bg-[#121826]/86 px-2.5 py-1 text-[11px] sm:text-xs text-[#ffe3a3]">
-                  {hud.clueText ? (
-                    <>
-                      <Compass className="h-3.5 w-3.5 shrink-0 text-[#f7c85c]" />
-                      <span className="truncate">ইঙ্গিত: {hud.clueText}</span>
-                    </>
-                  ) : hud.itemsCollected >= hud.itemsTotal ? (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#72dc9f]" />
-                      <span className="truncate">জিনিস পেয়েছ! চায়ের দোকানে দাও</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#f7c85c]" />
-                      <span className="truncate">
-                        {hud.taskTitleBn} ({formatBanglaNumber(hud.itemsCollected)}/{formatBanglaNumber(hud.itemsTotal)})
-                      </span>
-                    </>
+                {/* Compact Task / Clue / Event badges */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex w-fit max-w-[68vw] items-center gap-1.5 rounded-lg border border-[#f2c16b]/28 bg-[#121826]/86 px-2.5 py-1 text-[11px] sm:text-xs text-[#ffe3a3]">
+                    {hud.clueText ? (
+                      <>
+                        <Compass className="h-3.5 w-3.5 shrink-0 text-[#f7c85c]" />
+                        <span className="truncate">ইঙ্গিত: {hud.clueText}</span>
+                      </>
+                    ) : hud.itemsCollected >= hud.itemsTotal ? (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#72dc9f]" />
+                        <span className="truncate">জিনিস পেয়েছ! চায়ের দোকানে দাও</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#f7c85c]" />
+                        <span className="truncate">
+                          {hud.taskTitleBn} ({formatBanglaNumber(hud.itemsCollected)}/{formatBanglaNumber(hud.itemsTotal)})
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {hud.powerComebackSeconds > 0 && (
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-[#ffd86b]/60 bg-[#3a2d10]/90 px-2 py-1 text-[11px] font-semibold text-[#ffe899] tabular-nums">
+                      <Zap className="h-3 w-3 text-[#ffd86b]" />
+                      <span>কারেন্ট: {formatBanglaNumber(Math.ceil(hud.powerComebackSeconds))} সে.</span>
+                    </div>
+                  )}
+
+                  {hud.dogChasing && (
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-[#f06e64]/70 bg-[#401514]/92 px-2 py-1 text-[11px] font-bold text-[#ffb1aa]">
+                      <span>কুকুর আসছে! দৌড়াও!</span>
+                    </div>
                   )}
                 </div>
               </div>
 
-              {/* Right buttons: Camera, Mute, Pause (English labels) */}
+              {/* Right buttons: Camera, Settings, Mute, Pause (English labels) */}
               <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={() => engineRef.current?.cycleCamera()}
                   title={CAMERA_LABELS_BN[hud.cameraMode]}
-                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/84 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/86 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
                 >
                   <Camera className="h-4 w-4 text-[#f2c96b]" />
-                  <span>Camera</span>
+                  <span className="hidden sm:inline">Camera</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/86 px-2.5 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                >
+                  <Settings className="h-4 w-4 text-[#f2c96b]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleMute()}
-                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/84 px-2.5 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/86 px-2.5 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
                 >
                   {hud.muted ? <VolumeX className="h-4 w-4 text-[#ef7b73]" /> : <Volume2 className="h-4 w-4 text-[#f2c96b]" />}
-                  <span className="hidden md:inline">{hud.muted ? 'Unmute' : 'Mute'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.togglePause()}
-                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/84 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                  className="flex min-h-[40px] cursor-pointer items-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/86 px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
                 >
                   <Pause className="h-4 w-4 text-[#f2c96b]" />
                   <span className="hidden sm:inline">Pause</span>
@@ -331,15 +414,17 @@ export default function App() {
 
             {/* Compact Subtitle Strip tucked directly below the top bar */}
             {hud.subtitle && (
-              <div className="mx-auto max-w-[min(450px,92vw)] rounded-lg border border-[#f2c16b]/28 bg-[#080c15]/84 px-3 py-1.5 text-center shadow-md">
+              <div className="mx-auto max-w-[min(460px,92vw)] rounded-lg border border-[#f2c16b]/28 bg-[#080c15]/88 px-3 py-1.5 text-center shadow-md">
                 <div className="flex items-center justify-center gap-1.5 text-[10px] sm:text-[11px] font-semibold leading-tight">
                   <span
                     className={
                       hud.subtitle.speaker === 'sister'
                         ? 'text-[#ffcf6e]'
-                        : hud.subtitle.speaker === 'shopkeeper'
+                        : hud.subtitle.speaker === 'shopkeeper' || hud.subtitle.speaker === 'grandma'
                           ? 'text-[#7fd4b3]'
-                          : 'text-[#8fc4ff]'
+                          : hud.subtitle.speaker === 'guard'
+                            ? 'text-[#ffd09e]'
+                            : 'text-[#8fc4ff]'
                     }
                   >
                     {hud.subtitle.speakerLabel}
@@ -351,7 +436,7 @@ export default function App() {
             )}
           </div>
 
-          {/* Bottom Controls Row: Joystick Left | Action + Torch Right */}
+          {/* Bottom Controls Row: Joystick Left | Action + Candle + Run + Torch Right */}
           <div className="flex items-end justify-between">
             <VirtualJoystick onChange={(x, y) => engineRef.current?.setJoystick(x, y)} />
 
@@ -360,28 +445,62 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.triggerNearbyAction()}
-                  className="min-h-[46px] min-w-[106px] cursor-pointer rounded-xl border border-[#ffe1a0]/80 bg-[#2b6b57]/92 px-4 text-sm font-bold text-[#fff8e6] shadow-lg transition-transform active:scale-95 hover:bg-[#358068]"
+                  className="min-h-[46px] min-w-[110px] cursor-pointer rounded-xl border border-[#ffe1a0]/85 bg-[#2b6b57]/94 px-4 text-sm font-bold text-[#fff8e6] shadow-lg transition-transform active:scale-95 hover:bg-[#358068]"
                 >
                   {hud.nearbyAction.label}
                 </button>
               )}
 
-              <div className="text-[10px] font-medium text-[#d9cfb8]/80">
+              <div className="text-[10px] font-medium text-[#d9cfb8]/85">
                 ক্যামেরা: {CAMERA_LABELS_BN[hud.cameraMode]}
               </div>
 
-              <button
-                type="button"
-                onClick={() => engineRef.current?.toggleTorch()}
-                className={`flex min-h-[58px] min-w-[102px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-4 py-2 text-xs font-bold tracking-wider shadow-xl transition-all active:scale-95 ${
-                  hud.torchOn
-                    ? 'border-[#ffe39a] bg-[#d98c2b]/92 text-[#160f05]'
-                    : 'border-[#f2c16b]/35 bg-[#0b111d]/85 text-[#e6dfd0]'
-                }`}
-              >
-                {hud.torchOn ? <Flashlight className="h-5 w-5" /> : <FlashlightOff className="h-5 w-5" />}
-                <span>Torch</span>
-              </button>
+              <div className="flex items-center gap-2">
+                {hasCandleOption && (
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.toggleCandle()}
+                    className={`touch-none flex min-h-[58px] min-w-[78px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-2.5 py-2 text-[11px] font-bold tracking-wide shadow-xl transition-all active:scale-95 ${
+                      hud.candleActive
+                        ? 'border-[#ffe39a] bg-[#b8671b]/94 text-[#fff8e6]'
+                        : 'border-[#f2c16b]/35 bg-[#0b111d]/86 text-[#e6dfd0]'
+                    }`}
+                  >
+                    <Flame className="h-5 w-5" />
+                    <span>
+                      {hud.candleActive
+                        ? `${Math.ceil(hud.candleSecondsLeft)}s`
+                        : `Candle ${hud.candlesCount}`}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.toggleRunning()}
+                  className={`touch-none flex min-h-[58px] min-w-[78px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-3 py-2 text-xs font-bold tracking-wider shadow-xl transition-all active:scale-95 ${
+                    hud.running
+                      ? 'border-[#80e0ab] bg-[#2e8558]/94 text-[#f4fff8]'
+                      : 'border-[#f2c16b]/35 bg-[#0b111d]/86 text-[#e6dfd0]'
+                  }`}
+                >
+                  <Footprints className="h-5 w-5" />
+                  <span>Run</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.toggleTorch()}
+                  className={`touch-none flex min-h-[58px] min-w-[88px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-3.5 py-2 text-xs font-bold tracking-wider shadow-xl transition-all active:scale-95 ${
+                    hud.torchOn
+                      ? 'border-[#ffe39a] bg-[#d98c2b]/94 text-[#160f05]'
+                      : 'border-[#f2c16b]/35 bg-[#0b111d]/86 text-[#e6dfd0]'
+                  }`}
+                >
+                  {hud.torchOn ? <Flashlight className="h-5 w-5" /> : <FlashlightOff className="h-5 w-5" />}
+                  <span>Torch</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -405,6 +524,14 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#f2c16b]/35 bg-[#161e2f] font-semibold text-[#f3efe6] hover:bg-[#1e2940] active:scale-95"
+              >
+                <Settings className="h-4 w-4 text-[#f2c96b]" />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => engineRef.current?.restartLevel()}
                 className="flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#f2c16b]/35 bg-[#161e2f] font-semibold text-[#f3efe6] hover:bg-[#1e2940] active:scale-95"
               >
@@ -423,19 +550,128 @@ export default function App() {
         </div>
       )}
 
+      {/* SETTINGS MODAL */}
+      {settingsOpen && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04060c]/86 px-5">
+          <div className="w-full max-w-sm rounded-2xl border border-[#f2c16b]/40 bg-[#0e1422] p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-xl font-bold text-[#fff1cc]">সেটিংস</h2>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#f2c16b]/30 bg-[#182032] text-[#f3efe6] hover:border-[#f2c16b]"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-4 text-sm">
+              {/* Sound On/Off */}
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[#e6dcc6]">সাউন্ড</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.updateSettings({ soundEnabled: !hud.settings.soundEnabled })}
+                  className={`min-h-[36px] min-w-[78px] cursor-pointer rounded-lg border px-3 text-xs font-bold ${
+                    hud.settings.soundEnabled
+                      ? 'border-[#63d49b]/70 bg-[#1d4b37] text-[#e8fff3]'
+                      : 'border-[#5a6273] bg-[#1a202c] text-[#aeb6c6]'
+                  }`}
+                >
+                  {hud.settings.soundEnabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {/* Volume Slider */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs text-[#d4cbb8]">
+                  <span>ভলিউম</span>
+                  <span className="tabular-nums">{formatBanglaNumber(Math.round(hud.settings.soundVolume * 100))}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(hud.settings.soundVolume * 100)}
+                  onChange={(e) =>
+                    engineRef.current?.updateSettings({ soundVolume: Number(e.target.value) / 100 })
+                  }
+                  className="h-2 w-full cursor-pointer accent-[#e09934]"
+                />
+              </div>
+
+              {/* Voice On/Off */}
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[#e6dcc6]">ভয়েস (MP3 সংলাপ)</span>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.updateSettings({ voiceEnabled: !hud.settings.voiceEnabled })}
+                  className={`min-h-[36px] min-w-[78px] cursor-pointer rounded-lg border px-3 text-xs font-bold ${
+                    hud.settings.voiceEnabled
+                      ? 'border-[#63d49b]/70 bg-[#1d4b37] text-[#e8fff3]'
+                      : 'border-[#5a6273] bg-[#1a202c] text-[#aeb6c6]'
+                  }`}
+                >
+                  {hud.settings.voiceEnabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {/* Graphics Quality */}
+              <div>
+                <div className="mb-2 text-xs text-[#d4cbb8]">গ্রাফিক্স কোয়ালিটি (মোবাইল পারফরম্যান্স)</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {QUALITY_OPTIONS.map((opt) => {
+                    const active = hud.settings.quality === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => engineRef.current?.updateSettings({ quality: opt.id })}
+                        className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-colors ${
+                          active
+                            ? 'border-[#ffd88a] bg-[#d98a2b] text-[#140e06]'
+                            : 'border-[#f2c16b]/25 bg-[#151c2c] text-[#e6dfd0] hover:border-[#f2c16b]/60'
+                        }`}
+                      >
+                        <span className="text-xs font-bold">{opt.label}</span>
+                        <span className={`text-[9px] leading-tight ${active ? 'text-[#2e1c07]' : 'text-[#a8b0bf]'}`}>
+                          {opt.descBn}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="mt-5 min-h-[44px] w-full cursor-pointer rounded-xl bg-[#d98a2b] text-sm font-bold text-[#140e06] hover:bg-[#e89b3b]"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* VICTORY MODAL */}
       {hud.phase === 'victory' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#090704]/64 px-5">
           <div className="w-full max-w-md rounded-2xl border border-[#ffd780]/55 bg-[#14100a]/95 p-6 text-center shadow-2xl">
+            <div className="mb-2">
+              <StarRow count={hud.earnedStars || 1} size="lg" />
+            </div>
             <h2 className="text-3xl font-bold text-[#ffe39c]">
-              {hud.levelId === 10 ? 'সবগুলো রাত পার করলে!' : 'মিমকে খুঁজে পেয়েছ!'}
+              {hud.levelId === 10 ? 'সবগুলো রাত পার করলে!' : 'মিতুকে খুঁজে পেয়েছ!'}
             </h2>
             <p className="mt-2 text-sm text-[#e8dcc2]">
               {hud.levelId === 10
-                ? 'লোডশেডিংয়ের সব ১০টি লেভেল জিতে মিমকে নিরাপদে বাড়ি ফিরিয়ে এনেছ।'
+                ? 'লোডশেডিংয়ের সব ১০টি লেভেল জিতে মিতুকে নিরাপদে বাড়ি ফিরিয়ে এনেছ।'
                 : hud.unlockedNextLevel
                   ? `নতুন লেভেল ${formatBanglaNumber(hud.levelId + 1)} খুলে গেছে!`
-                  : 'অন্ধকারের মাঝেই তুমি ছোট বোনকে নিরাপদে খুঁজে এনেছ।'}
+                  : 'অন্ধকারের মাঝেই তুমি ছোট বোন মিতুকে নিরাপদে খুঁজে এনেছ।'}
             </p>
             <div className="mt-4 flex items-center justify-center gap-6 rounded-xl bg-[#20190f] px-4 py-3 text-sm tabular-nums">
               <div>
@@ -486,8 +722,8 @@ export default function App() {
             </h2>
             <p className="mt-2 text-sm text-[#d9cfc5]">
               {hud.gameOverReason === 'timeout'
-                ? 'নির্ধারিত সময়ের মধ্যে মিমকে খুঁজে পাওয়া যায়নি। আবার চেষ্টা করো!'
-                : 'অন্ধকারে আর কিছু দেখা যাচ্ছে না। টর্চটা বুঝে ব্যবহার করে আবার খুঁজে দেখো।'}
+                ? 'নির্ধারিত সময়ের মধ্যে মিতুকে খুঁজে পাওয়া যায়নি। আবার চেষ্টা করো!'
+                : 'অন্ধকারে আর কিছু দেখা যাচ্ছে না। মোমবাতি ও টর্চ বুঝে ব্যবহার করে আবার চেষ্টা করো।'}
             </p>
             <div className="mt-6 flex gap-3">
               <button
