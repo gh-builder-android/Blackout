@@ -1,3 +1,4 @@
+import { personalize } from './names';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudioEngine, SubtitlePayload } from './audio';
@@ -1815,8 +1816,8 @@ export class LoadsheddingEngine {
       phase: this.phase,
       levelId: this.level.config.id,
       levelTitleBn: this.level.config.titleBn,
-      taskTitleBn: this.level.config.taskTitleBn,
-      riddleBn: this.level.config.riddleBn,
+      taskTitleBn: personalize(this.level.config.taskTitleBn, this.level.config.id),
+      riddleBn: personalize(this.level.config.riddleBn, this.level.config.id),
       cameraMode: this.cameraMode,
       battery: this.battery,
       torchOn: this.torchOn,
@@ -1837,7 +1838,11 @@ export class LoadsheddingEngine {
       nearbyAction: this.phase === 'playing' ? this.computeNearbyAction() : null,
       gameOverReason: this.gameOverReason,
       muted: this.muted,
-      subtitle: this.subtitle,
+      subtitle: this.subtitle && {
+        ...this.subtitle,
+        speakerLabel: personalize(this.subtitle.speakerLabel, this.level.config.id),
+        text: personalize(this.subtitle.text, this.level.config.id),
+      },
       progress: this.progress,
       settings: this.settings,
       unlockedNextLevel: this.unlockedNextLevel,

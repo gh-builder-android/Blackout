@@ -23,14 +23,10 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
+          cache: 'npm'
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund || npm install --no-audit --no-fund --legacy-peer-deps
-          fi
+        run: npm ci
       - name: Build static site
         run: npm run build
       - name: Upload Pages artifact
