@@ -1,0 +1,6 @@
+{
+  "name": "লোডশেডিং",
+  "description": "রাতের অন্ধকার বাংলাদেশের পাড়ার গলিতে হারিয়ে যাওয়া ছোট বোনকে খোঁজার ৩ডি থার্ড-পার্সন ওয়েব গেম।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
