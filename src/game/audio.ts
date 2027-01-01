@@ -91,14 +91,14 @@ export class GameAudioEngine {
       this.voiceGain.connect(this.masterGain);
 
       const sr = this.ctx.sampleRate;
-      const white = this.ctx.createBuffer(1, sr * 2.0, sr);
+      const white = this.ctx.createBuffer(1, Math.floor(sr * 1.0), sr);
       const wData = white.getChannelData(0);
       for (let i = 0; i < wData.length; i++) {
         wData[i] = Math.random() * 2 - 1;
       }
       this.noiseBuffer = white;
 
-      const brown = this.ctx.createBuffer(1, sr * 4.0, sr);
+      const brown = this.ctx.createBuffer(1, Math.floor(sr * 2.0), sr);
       const bData = brown.getChannelData(0);
       let lastOut = 0;
       for (let i = 0; i < bData.length; i++) {
@@ -826,7 +826,7 @@ export class GameAudioEngine {
 
     if (item.kind === 'spatial' && item.sisterPos && item.maxHearDistance !== undefined && item.distance !== undefined) {
       const panner = this.ctx.createPanner();
-      panner.panningModel = 'HRTF';
+      panner.panningModel = 'equalpower';
       panner.distanceModel = 'inverse';
       panner.refDistance = 4.6;
       panner.rolloffFactor = 1.1;

@@ -8,6 +8,15 @@ on:
         required: false
         default: 'auto'
         type: string
+      provider:
+        description: "Voice engine ('auto' tries Gemini then free Edge bn-BD, 'edge' is 100% free)"
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - edge
+          - gemini
 
 permissions:
   contents: write
@@ -30,6 +39,13 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup free Edge Neural TTS fallback (bn-BD)
+        if: ${{ inputs.provider != 'gemini' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/edge-tts-venv"
+          "$RUNNER_TEMP/edge-tts-venv/bin/pip" install -q --upgrade edge-tts
+          echo "EDGE_TTS_BIN=$RUNNER_TEMP/edge-tts-venv/bin/edge-tts" >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
@@ -41,11 +57,12 @@ jobs:
       - name: Show voice packet status
         run: npx tsx scripts/generate-voices.mjs --status
 
-      - name: Generate natural Bangla voice packet (Gemini 3.8 TTS)
+      - name: Generate natural Bangla voice packet
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_TTS_MODEL: gemini-3.8-flash-tts
           VOICE_PACKET: ${{ inputs.packet || 'auto' }}
+          VOICE_PROVIDER: ${{ inputs.provider || 'auto' }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: |
           command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)

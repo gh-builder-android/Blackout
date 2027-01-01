@@ -385,6 +385,16 @@ export class LoadsheddingEngine {
   }
 
   private clearWorldGroup(): void {
+    this.worldGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.LineSegments) {
+        obj.geometry?.dispose();
+        const mat = obj.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      } else if (obj instanceof THREE.Sprite) {
+        obj.material?.dispose();
+      }
+    });
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
@@ -1518,8 +1528,8 @@ export class LoadsheddingEngine {
       }
     }
 
-    // Rain streak motion around player
-    if (this.rainLines && this.rainPositions) {
+    // Rain streak motion around player (skip while paused)
+    if (this.phase !== 'paused' && this.rainLines && this.rainPositions) {
       const pos = this.rainPositions;
       const count = pos.length / 6;
       for (let i = 0; i < count; i++) {
@@ -1540,7 +1550,7 @@ export class LoadsheddingEngine {
       (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    if (this.fireflies && this.fireflies.visible) {
+    if (this.phase !== 'paused' && this.fireflies && this.fireflies.visible) {
       const posAttr = this.fireflies.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.fireflyPhases.length; i++) {
         const ph = this.fireflyPhases[i];

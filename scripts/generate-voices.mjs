@@ -1,8 +1,10 @@
-// Packet-based Gemini 3.8 TTS generator for natural Bangladeshi Bengali voiceovers.
+// Packet-based natural Bangladeshi Bengali voice generator.
 // - Reads scripts/voice-packets.json so every packet stays fixed and future missions simply append new packets.
-// - Skips any MP3 already saved in public/voice/ so the API is never called twice for the same voice line.
-// - Supports VOICE_PACKET=auto (default: picks the lowest packet with missing files) or VOICE_PACKET=<number>.
-// Usage: GEMINI_API_KEY=... VOICE_PACKET=auto npx tsx scripts/generate-voices.mjs
+// - Skips any MP3 already saved in public/voice/ so voices are never regenerated unnecessarily.
+// - Supports VOICE_PROVIDER=auto|gemini|edge (default: auto).
+//   * 'auto' tries Gemini 3.8 TTS first when GEMINI_API_KEY is available, and automatically falls back
+//     to free Microsoft Edge Neural bn-BD voices (edge-tts, no API key / no billing required) on 403/429 or missing key.
+// Usage: VOICE_PACKET=auto VOICE_PROVIDER=auto npx tsx scripts/generate-voices.mjs
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,13 +26,12 @@ function writeSummary(lines) {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (!summaryPath) return;
   try {
-    appendFileSync(summaryPath, lines.join('\n') + '\n');
+    appendFileSync(summaryPath, lines.filter(Boolean).join('\n') + '\n');
   } catch {
     // ignore summary write errors
   }
 }
 
-// Compute status of every packet
 const packetStatus = packets.map((p) => {
   const missing = p.entries.filter((e) => !isAlreadySaved(path.join('public/voice', e.file)));
   return {
@@ -42,7 +43,10 @@ const packetStatus = packets.map((p) => {
 });
 
 const requestedRaw = (process.env.VOICE_PACKET || 'auto').trim().toLowerCase();
+const providerRaw = (process.env.VOICE_PROVIDER || 'auto').trim().toLowerCase();
+const providerMode = providerRaw === 'gemini' || providerRaw === 'edge' ? providerRaw : 'auto';
 const runNumber = process.env.GITHUB_RUN_NUMBER || 'local';
+const edgeBin = process.env.EDGE_TTS_BIN || 'edge-tts';
 
 // Dry-run list mode
 if (process.argv.includes('--status')) {
@@ -89,16 +93,11 @@ if (target.missing.length === 0) {
   process.exit(0);
 }
 
-const KEY = process.env.GEMINI_API_KEY;
-if (!KEY) {
-  console.log(`GEMINI_API_KEY নেই। Packet ${target.packet} (${target.missing.length} missing) বানানো বাদ দেওয়া হলো।`);
-  process.exit(0);
-}
-
+const KEY = process.env.GEMINI_API_KEY || '';
 const MODEL = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
 
-// Distinct, consistent natural voices for every character
-const VOICES = {
+// Distinct voices for Gemini 3.8 TTS
+const GEMINI_VOICES = {
   brother: 'Iapetus',
   sister: 'Leda',
   shopkeeper: 'Charon',
@@ -122,40 +121,183 @@ const CHARACTER_DIRECTION = {
     'Steady, experienced Bangladeshi night guard speaking calm, grounded, slightly low-pitched natural Bengali, cautious and protective.',
 };
 
-const audioAi = new GoogleGenAI({
-  apiKey: KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Free Microsoft Edge Neural Bangladeshi Bengali (bn-BD) voices — distinct pitch/rate per character
+const EDGE_VOICES = {
+  brother: { voice: 'bn-BD-PradeepNeural', rate: '+2%', pitch: '+3Hz' },
+  sister: { voice: 'bn-BD-NabanitaNeural', rate: '+6%', pitch: '+26Hz' },
+  shopkeeper: { voice: 'bn-BD-PradeepNeural', rate: '-6%', pitch: '-6Hz' },
+  grandma: { voice: 'bn-BD-NabanitaNeural', rate: '-14%', pitch: '-16Hz' },
+  rickshaw: { voice: 'bn-BD-PradeepNeural', rate: '+4%', pitch: '-2Hz' },
+  guard: { voice: 'bn-BD-PradeepNeural', rate: '-9%', pitch: '-14Hz' },
+};
+
+function hasEdgeTts() {
+  try {
+    execFileSync(edgeBin, ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const edgeAvailable = hasEdgeTts();
+let useGemini = providerMode !== 'edge' && Boolean(KEY);
+let geminiBlockedReason = '';
+
+if (providerMode === 'edge' && !edgeAvailable) {
+  console.error(`edge-tts পাওয়া যায়নি (${edgeBin}). pip install edge-tts করুন।`);
+  process.exit(1);
+}
+if (!useGemini && !edgeAvailable) {
+  console.log('GEMINI_API_KEY এবং edge-tts কোনোটিই পাওয়া যায়নি। ভয়েস তৈরি বাদ দেওয়া হলো।');
+  writeSummary([
+    `### Generate Voice — Build #${runNumber}`,
+    `- **Note**: Neither working \`GEMINI_API_KEY\` nor \`edge-tts\` is available.`,
+  ]);
+  process.exit(0);
+}
+
+const audioAi = useGemini
+  ? new GoogleGenAI({
+      apiKey: KEY,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
 
 console.log(
-  `Build #${runNumber} → Packet ${target.packet}/${packets.length}: "${target.title}" | আগে সেভ: ${target.saved}/${target.total} | নতুন বানাতে হবে: ${target.missing.length}`
+  `Build #${runNumber} → Packet ${target.packet}/${packets.length}: "${target.title}" | আগে সেভ: ${target.saved}/${target.total} | নতুন বানাতে হবে: ${target.missing.length} | mode=${providerMode} (gemini=${useGemini}, edge=${edgeAvailable})`
 );
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const REQUEST_GAP_MS = Math.max(2000, Number(process.env.VOICE_GAP_MS) || 21000);
-const MAX_RATE_RETRIES = 2;
+const REQUEST_GAP_MS = Math.max(1500, Number(process.env.VOICE_GAP_MS) || 21000);
+const EDGE_GAP_MS = 1200;
 
-function parseRetryMs(msg) {
-  const secMatch = msg.match(/retry(?:\s+in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*s/i);
-  if (secMatch) {
-    const ms = Math.ceil(Number(secMatch[1]) * 1000) + 2000;
-    return Math.min(75000, Math.max(15000, ms));
+async function generateWithGemini(line, out) {
+  if (!audioAi) return { ok: false, fatal: true, reason: 'Gemini client unavailable' };
+  const voiceName = GEMINI_VOICES[line.speaker] || 'Iapetus';
+  const actingStyle = `${CHARACTER_DIRECTION[line.speaker] || CHARACTER_DIRECTION.brother} Current emotion: ${line.emotion}. Speak ONLY the Bengali dialogue naturally as a real human.`;
+
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: MODEL,
+      input: [
+        {
+          type: 'text',
+          text: line.text,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: actingStyle,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'bn-BD',
+            voice: voiceName,
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audio = interaction.output_audio;
+    if (!audio?.data) return { ok: false, fatal: false, reason: 'Empty audio data' };
+
+    mkdirSync(path.dirname(out), { recursive: true });
+    const mime = audio.mime_type || 'audio/wav';
+    const isPcm = /l16|pcm/i.test(mime);
+    const tmp = `${out}.${isPcm ? 'pcm' : 'wav'}.tmp`;
+    writeFileSync(tmp, Buffer.from(audio.data, 'base64'));
+
+    execFileSync('ffmpeg', [
+      '-y',
+      '-loglevel',
+      'error',
+      ...(isPcm ? ['-f', 's16le', '-ar', '24000', '-ac', '1'] : []),
+      '-i',
+      tmp,
+      '-ar',
+      '24000',
+      '-ac',
+      '1',
+      '-b:a',
+      '64k',
+      out,
+    ]);
+    rmSync(tmp, { force: true });
+
+    if (!isAlreadySaved(out)) {
+      rmSync(out, { force: true });
+      return { ok: false, fatal: false, reason: 'Encoded MP3 empty' };
+    }
+    return { ok: true, label: `Gemini / ${voiceName}` };
+  } catch (err) {
+    const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 260);
+    const fatal = /403|free tier is not available|billing|API_KEY_INVALID|401|429|RESOURCE_EXHAUSTED|quota/i.test(msg);
+    return { ok: false, fatal, reason: msg };
   }
-  return 40000;
 }
 
-function isDailyQuotaError(msg) {
-  return /perday|per[\s_-]*day|daily|rpd|billing|exceeded your current quota/i.test(msg);
+function generateWithEdge(line, out) {
+  const cfg = EDGE_VOICES[line.speaker] || EDGE_VOICES.brother;
+  mkdirSync(path.dirname(out), { recursive: true });
+  const rawTmp = `${out}.edge.mp3.tmp`;
+  try {
+    execFileSync(
+      edgeBin,
+      [
+        '--voice',
+        cfg.voice,
+        `--rate=${cfg.rate}`,
+        `--pitch=${cfg.pitch}`,
+        '--text',
+        line.text,
+        '--write-media',
+        rawTmp,
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] }
+    );
+
+    execFileSync('ffmpeg', [
+      '-y',
+      '-loglevel',
+      'error',
+      '-i',
+      rawTmp,
+      '-ar',
+      '24000',
+      '-ac',
+      '1',
+      '-b:a',
+      '64k',
+      out,
+    ]);
+    rmSync(rawTmp, { force: true });
+
+    if (!isAlreadySaved(out)) {
+      rmSync(out, { force: true });
+      return { ok: false, reason: 'edge-tts output MP3 empty' };
+    }
+    return { ok: true, label: `edge-tts / ${cfg.voice}` };
+  } catch (err) {
+    rmSync(rawTmp, { force: true });
+    const msg = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').slice(0, 260);
+    return { ok: false, reason: msg };
+  }
 }
 
-let made = 0;
+let madeGemini = 0;
+let madeEdge = 0;
 let failed = 0;
-let hitQuota = false;
 let stopReason = '';
 
 for (let i = 0; i < target.missing.length; i++) {
@@ -169,140 +311,73 @@ for (let i = 0; i < target.missing.length; i++) {
     continue;
   }
 
-  const voiceName = VOICES[line.speaker] || 'Iapetus';
-  const actingStyle = `${CHARACTER_DIRECTION[line.speaker] || CHARACTER_DIRECTION.brother} Current emotion: ${line.emotion}. Speak ONLY the Bengali dialogue naturally as a real human.`;
+  let saved = false;
+  let usedEdge = false;
 
-  let savedThis = false;
-  let rateRetries = 0;
-
-  while (!savedThis && !hitQuota) {
-    try {
-      const interaction = await audioAi.interactions.create({
-        model: MODEL,
-        input: [
-          {
-            type: 'text',
-            text: line.text,
-            annotations: [
-              {
-                type: 'speech_metadata',
-                style: actingStyle,
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language: 'bn-BD',
-              voice: voiceName,
-            },
-          ],
-        },
-        store: false,
-      });
-
-      const audio = interaction.output_audio;
-      if (!audio?.data) {
-        console.error(`${entry.file}: অডিও ডেটা আসেনি`);
-        stopReason = `${entry.file}: empty audio response`;
-        failed++;
-        break;
-      }
-
-      mkdirSync(path.dirname(out), { recursive: true });
-      const mime = audio.mime_type || 'audio/wav';
-      const isPcm = /l16|pcm/i.test(mime);
-      const tmp = `${out}.${isPcm ? 'pcm' : 'wav'}.tmp`;
-      writeFileSync(tmp, Buffer.from(audio.data, 'base64'));
-
-      execFileSync('ffmpeg', [
-        '-y',
-        '-loglevel',
-        'error',
-        ...(isPcm ? ['-f', 's16le', '-ar', '24000', '-ac', '1'] : []),
-        '-i',
-        tmp,
-        '-ar',
-        '24000',
-        '-ac',
-        '1',
-        '-b:a',
-        '64k',
-        out,
-      ]);
-      rmSync(tmp, { force: true });
-
-      if (!isAlreadySaved(out)) {
-        console.error(`${entry.file}: তৈরি হওয়া MP3 ফাইলটি খালি`);
-        rmSync(out, { force: true });
-        stopReason = `${entry.file}: encoded MP3 empty`;
-        failed++;
-        break;
-      }
-
-      made++;
+  if (useGemini) {
+    const res = await generateWithGemini(line, out);
+    if (res.ok) {
+      madeGemini++;
       failed = 0;
-      savedThis = true;
-      console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${voiceName})`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const shortMsg = msg.replace(/\s+/g, ' ').slice(0, 260);
-      const isRateLimit = /429|RESOURCE_EXHAUSTED|quota|rate[\s_-]*limit/i.test(msg);
-
-      if (isRateLimit) {
-        if (!isDailyQuotaError(msg) && rateRetries < MAX_RATE_RETRIES) {
-          rateRetries++;
-          const waitMs = parseRetryMs(msg);
-          console.log(
-            `⏳ ${entry.file}: অস্থায়ী rate limit (429)। ${Math.round(waitMs / 1000)} সেকেন্ড অপেক্ষা করে আবার চেষ্টা করছি (${rateRetries}/${MAX_RATE_RETRIES})...`
-          );
-          console.log(`   কারণ: ${shortMsg}`);
-          await sleep(waitMs);
-          continue;
-        }
-        hitQuota = true;
-        stopReason = isDailyQuotaError(msg)
-          ? `Daily API quota reached (${shortMsg})`
-          : `Rate limit persisted after ${MAX_RATE_RETRIES} retries (${shortMsg})`;
-        console.error(`আজকের API সীমা শেষ বা rate limit কাটেনি: ${shortMsg}`);
+      saved = true;
+      console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${res.label})`);
+    } else if (res.fatal) {
+      geminiBlockedReason = res.reason;
+      useGemini = false;
+      console.warn(`Gemini TTS বন্ধ করা হলো: ${res.reason}`);
+      if (providerMode === 'gemini' || !edgeAvailable) {
+        stopReason = res.reason;
         break;
       }
-
-      console.error(`${entry.file}: ${shortMsg}`);
-      stopReason = `${entry.file}: ${shortMsg}`;
-      failed++;
-      await sleep(4000);
-      break;
+      console.log('→ ফ্রি edge-tts (bn-BD neural) দিয়ে বাকি ভয়েস তৈরি হচ্ছে...');
+    } else {
+      console.error(`Gemini failed (${entry.file}): ${res.reason}`);
+      stopReason = `${entry.file}: ${res.reason}`;
+      if (!edgeAvailable) {
+        if (++failed >= 4) break;
+        await sleep(3000);
+        continue;
+      }
     }
   }
 
-  if (hitQuota || failed >= 4) break;
-  if (savedThis && i < target.missing.length - 1) {
-    await sleep(REQUEST_GAP_MS);
+  if (!saved && edgeAvailable && providerMode !== 'gemini') {
+    const res = generateWithEdge(line, out);
+    if (res.ok) {
+      madeEdge++;
+      failed = 0;
+      saved = true;
+      usedEdge = true;
+      console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${res.label})`);
+    } else {
+      console.error(`edge-tts failed (${entry.file}): ${res.reason}`);
+      stopReason = `${entry.file}: ${res.reason}`;
+      if (++failed >= 4) break;
+    }
+  }
+
+  if (saved && i < target.missing.length - 1) {
+    await sleep(usedEdge ? EDGE_GAP_MS : REQUEST_GAP_MS);
   }
 }
 
+const made = madeGemini + madeEdge;
 const leftInPacket = target.entries.filter((e) => !isAlreadySaved(path.join('public/voice', e.file))).length;
 const unfinishedPackets = packets.filter((p) =>
   p.entries.some((e) => !isAlreadySaved(path.join('public/voice', e.file)))
 ).length;
 
 console.log(
-  `সম্পন্ন — Packet ${target.packet}: নতুন তৈরি ${made}টা, এই প্যাকেটে বাকি ${leftInPacket}টা, মোট বাকি প্যাকেট ${unfinishedPackets}টা`
+  `সম্পন্ন — Packet ${target.packet}: নতুন তৈরি ${made}টা (Gemini: ${madeGemini}, Edge bn-BD: ${madeEdge}), এই প্যাকেটে বাকি ${leftInPacket}টা, মোট বাকি প্যাকেট ${unfinishedPackets}টা`
 );
 
 writeSummary([
   `### Generate Voice — Build #${runNumber}`,
   `- **Packet**: \`${target.packet}\` — ${target.title}`,
-  `- **Newly saved**: ${made}`,
+  `- **Newly saved**: ${made} (Gemini: ${madeGemini}, Free Edge bn-BD: ${madeEdge})`,
   `- **Previously saved (skipped)**: ${target.saved}`,
   `- **Remaining in this packet**: ${leftInPacket}`,
   `- **Unfinished packets overall**: ${unfinishedPackets}/${packets.length}`,
-  hitQuota
-    ? `- **Note**: ${stopReason || 'API quota reached'}; rerun **Generate Voice** later to continue.`
-    : stopReason
-      ? `- **Error detail**: ${stopReason}`
-      : '',
+  geminiBlockedReason ? `- **Gemini notice (auto-fallback used)**: ${geminiBlockedReason}` : '',
+  stopReason && made === 0 ? `- **Error detail**: ${stopReason}` : '',
 ]);
