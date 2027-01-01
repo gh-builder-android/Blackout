@@ -30,6 +30,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   generate-batch:
@@ -60,7 +61,9 @@ jobs:
           FORCE_OVERWRITE: ${{ inputs.force_overwrite }}
         run: node scripts/generate-gemini-voices-batch.mjs
 
-      - name: Commit generated Gemini MP3 files to repo
+      - name: Commit generated Gemini MP3 files & trigger Pages deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -70,4 +73,6 @@ jobs:
           else
             git commit -m "chore(voice): generate Gemini TTS voices (${{ inputs.batch_mode }})"
             git push
+            echo "Triggering GitHub Pages deploy with new voice files..."
+            gh workflow run deploy.yml --ref main || echo "Note: Run 'Deploy Load Shedding to GitHub Pages' manually to publish."
           fi

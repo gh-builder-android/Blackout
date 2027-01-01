@@ -1317,6 +1317,71 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
+  triggerSearchHint(): void {
+    if (this.phase !== 'playing') return;
+    this.audio.unlock();
+
+    let targetX = this.level.chosenSister.x;
+    let targetZ = this.level.chosenSister.z;
+    let targetLabel = 'মিতু';
+
+    if (this.mode === 'mission' && this.activeMission) {
+      const nextObj = this.activeMission.objectives.find((o) => !this.completedObjectiveIds.has(o.id));
+      if (nextObj) {
+        targetX = nextObj.x;
+        targetZ = nextObj.z;
+        targetLabel = nextObj.labelBn || 'লক্ষ্য';
+      }
+    } else if (this.level.items.some((it) => !this.collectedItemIds.has(it.id))) {
+      let bestDist = Infinity;
+      for (const it of this.level.items) {
+        if (this.collectedItemIds.has(it.id)) continue;
+        const d = Math.hypot(it.x - this.playerX, it.z - this.playerZ);
+        if (d < bestDist) {
+          bestDist = d;
+          targetX = it.x;
+          targetZ = it.z;
+          targetLabel = 'খোঁজার জিনিস';
+        }
+      }
+    } else if (!this.clueGiven) {
+      targetX = this.level.teaStall.x;
+      targetZ = this.level.teaStall.z;
+      targetLabel = 'চায়ের দোকান';
+    }
+
+    const dx = targetX - this.playerX;
+    const dz = targetZ - this.playerZ;
+    const dist = Math.round(Math.hypot(dx, dz));
+    const angle = Math.atan2(dx, -dz); // 0 = North (-Z), +PI/2 = East (+X)
+    const deg = ((angle * 180) / Math.PI + 360) % 360;
+    const dirBn =
+      deg >= 337.5 || deg < 22.5
+        ? 'উত্তর'
+        : deg < 67.5
+          ? 'উত্তর-পূর্ব'
+          : deg < 112.5
+            ? 'পূর্ব'
+            : deg < 157.5
+              ? 'দক্ষিণ-পূর্ব'
+              : deg < 202.5
+                ? 'দক্ষিণ'
+                : deg < 247.5
+                  ? 'দক্ষিণ-পশ্চিম'
+                  : deg < 292.5
+                    ? 'পশ্চিম'
+                    : 'উত্তর-পশ্চিম';
+
+    this.audio.playChime('pickup');
+    this.setSubtitle({
+      lineId: 'search_hint',
+      speaker: 'brother',
+      speakerLabel: 'দিকনির্দেশ',
+      text: `${targetLabel} আছে ${dirBn} দিকে (প্রায় ${dist} মিটার দূরে)।`,
+      durationMs: 3600,
+    });
+  }
+
   toggleMute(): void {
     this.muted = !this.muted;
     this.audio.setMuted(this.muted);
@@ -2155,6 +2220,12 @@ export class LoadsheddingEngine {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iy -= 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iy += 1;
+
+    // Auto-run: when Run toggle is ON and joystick/keys are released, keep running forward automatically!
+    const rawMag = Math.hypot(ix, iy);
+    if (this.running && rawMag <= 0.06) {
+      iy = -1;
+    }
 
     const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const isRunningNow = this.running || shiftHeld;

@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Search,
   Settings,
   Sparkles,
   Star,
@@ -106,10 +107,12 @@ export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<LoadsheddingEngine | null>(null);
   const swipePointerIdRef = useRef<number | null>(null);
+  const mouseDraggingRef = useRef(false);
   const swipeLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectTab, setSelectTab] = useState<'levels' | 'missions'>('levels');
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -123,15 +126,48 @@ export default function App() {
     };
   }, []);
 
+  // Global mouse drag listener so dragging with mouse anywhere on screen rotates the camera smoothly
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!mouseDraggingRef.current) return;
+      const dx = e.clientX - swipeLastRef.current.x;
+      const dy = e.clientY - swipeLastRef.current.y;
+      swipeLastRef.current = { x: e.clientX, y: e.clientY };
+      engineRef.current?.rotateCamera(dx * 0.0068, dy * 0.0034);
+    };
+    const onMouseUp = () => {
+      mouseDraggingRef.current = false;
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', onMouseUp);
+    };
+  }, []);
+
   const handleSwipeDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (hud.phase !== 'playing') return;
+    if (e.pointerType === 'mouse') {
+      if (e.button !== 0) return;
+      mouseDraggingRef.current = true;
+      swipeLastRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
     if (swipePointerIdRef.current !== null) return;
     swipePointerIdRef.current = e.pointerId;
     swipeLastRef.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
 
   const handleSwipeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') return; // handled globally by window mousemove
     if (swipePointerIdRef.current !== e.pointerId) return;
     const dx = e.clientX - swipeLastRef.current.x;
     const dy = e.clientY - swipeLastRef.current.y;
@@ -140,9 +176,31 @@ export default function App() {
   };
 
   const handleSwipeUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse') {
+      mouseDraggingRef.current = false;
+      return;
+    }
     if (swipePointerIdRef.current !== e.pointerId) return;
     swipePointerIdRef.current = null;
   };
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredLevels = q
+    ? LEVEL_CONFIGS.filter(
+        (cfg) =>
+          String(cfg.id).includes(q) ||
+          cfg.titleBn.toLowerCase().includes(q) ||
+          cfg.taskTitleBn.toLowerCase().includes(q)
+      )
+    : LEVEL_CONFIGS;
+  const filteredMissions = q
+    ? OPEN_WORLD_MISSIONS.filter(
+        (m) =>
+          String(m.id).includes(q) ||
+          m.titleBn.toLowerCase().includes(q) ||
+          m.subtitleBn.toLowerCase().includes(q)
+      )
+    : OPEN_WORLD_MISSIONS;
 
   const batteryPct = Math.max(0, Math.round(hud.battery));
   const batteryColor = batteryPct <= 5 ? '#ef5350' : batteryPct <= 11 ? '#f5a623' : '#f2c96b';
@@ -153,14 +211,14 @@ export default function App() {
       {/* Isolated 3D WebGL Canvas */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Camera look swipe zone */}
+      {/* Full-screen camera look drag/swipe zone (mouse + touch) */}
       {hud.phase === 'playing' && (
         <div
           onPointerDown={handleSwipeDown}
           onPointerMove={handleSwipeMove}
           onPointerUp={handleSwipeUp}
           onPointerCancel={handleSwipeUp}
-          className="touch-none absolute inset-0 z-10"
+          className="touch-none absolute inset-0 z-10 cursor-grab active:cursor-grabbing"
         />
       )}
 
@@ -243,30 +301,53 @@ export default function App() {
               </div>
             </div>
 
-            {/* Tabs: Levels 1-10 | Open World */}
-            <div className="mb-2.5 flex w-full items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectTab('levels')}
-                className={`min-h-[38px] flex-1 sm:flex-none cursor-pointer rounded-xl border px-3 sm:px-5 text-xs sm:text-sm font-bold transition-colors active:scale-95 ${
-                  selectTab === 'levels'
-                    ? 'border-[#ffd88a] bg-[#d98a2b] text-[#140e06] shadow-[inset_0_1px_0_rgba(255,244,214,0.45)]'
-                    : 'border-[#f2c16b]/30 bg-[#151c2c] text-[#dfd7c8] hover:border-[#f2c16b]/70'
-                }`}
-              >
-                Levels 1–10
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectTab('missions')}
-                className={`min-h-[38px] flex-1 sm:flex-none cursor-pointer rounded-xl border px-3 sm:px-5 text-xs sm:text-sm font-bold transition-colors active:scale-95 ${
-                  selectTab === 'missions'
-                    ? 'border-[#8be3b5] bg-[#3ca370] text-[#06140d] shadow-[inset_0_1px_0_rgba(220,255,235,0.4)]'
-                    : 'border-[#f2c16b]/30 bg-[#151c2c] text-[#dfd7c8] hover:border-[#f2c16b]/70'
-                }`}
-              >
-                Open World
-              </button>
+            {/* Tabs + Search Filter Bar (super handy in landscape & portrait) */}
+            <div className="mb-2.5 flex w-full flex-wrap items-center gap-2">
+              <div className="flex flex-1 sm:flex-none items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectTab('levels')}
+                  className={`min-h-[38px] flex-1 sm:flex-none cursor-pointer rounded-xl border px-3 sm:px-5 text-xs sm:text-sm font-bold transition-colors active:scale-95 ${
+                    selectTab === 'levels'
+                      ? 'border-[#ffd88a] bg-[#d98a2b] text-[#140e06] shadow-[inset_0_1px_0_rgba(255,244,214,0.45)]'
+                      : 'border-[#f2c16b]/30 bg-[#151c2c] text-[#dfd7c8] hover:border-[#f2c16b]/70'
+                  }`}
+                >
+                  Levels 1–10
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectTab('missions')}
+                  className={`min-h-[38px] flex-1 sm:flex-none cursor-pointer rounded-xl border px-3 sm:px-5 text-xs sm:text-sm font-bold transition-colors active:scale-95 ${
+                    selectTab === 'missions'
+                      ? 'border-[#8be3b5] bg-[#3ca370] text-[#06140d] shadow-[inset_0_1px_0_rgba(220,255,235,0.4)]'
+                      : 'border-[#f2c16b]/30 bg-[#151c2c] text-[#dfd7c8] hover:border-[#f2c16b]/70'
+                  }`}
+                >
+                  Open World
+                </button>
+              </div>
+              <label className="relative flex w-full sm:w-52 sm:ml-auto items-center">
+                <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#f2c96b]/80" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="খুঁজুন (নম্বর বা নাম)..."
+                  aria-label="Search levels or missions"
+                  className="h-[38px] w-full rounded-xl border border-[#f2c16b]/30 bg-[#0b101b] pl-8 pr-7 text-xs text-[#f3efe6] placeholder:text-[#8f98a8] focus:border-[#f2c16b] focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[#a9b2c2] hover:text-[#fff1cc]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </label>
             </div>
 
             {hud.subtitle && (
@@ -278,7 +359,7 @@ export default function App() {
 
             {selectTab === 'levels' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-2.5 overflow-y-auto pr-0.5">
-                {LEVEL_CONFIGS.map((cfg) => {
+                {filteredLevels.map((cfg) => {
                   const unlocked = cfg.id <= hud.progress.unlockedLevel;
                   const completed = hud.progress.completedLevels.includes(cfg.id);
                   const best = hud.progress.bestTimes[cfg.id];
@@ -348,7 +429,7 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 overflow-y-auto pr-1">
-                {OPEN_WORLD_MISSIONS.map((m) => {
+                {filteredMissions.map((m) => {
                   const isDay = m.timeOfDay === 'day';
                   const isDusk = m.timeOfDay === 'dusk';
                   return (
@@ -519,55 +600,55 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Right buttons: Camera, Settings, Mute, Pause (compact square on mobile, English labels) */}
+              {/* Right buttons: Camera, Settings, Mute, Pause (bigger crisp touch targets, English labels) */}
               <div className="pointer-events-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
                 <button
                   type="button"
                   onClick={() => engineRef.current?.cycleCamera()}
                   title={CAMERA_LABELS_BN[hud.cameraMode]}
                   aria-label="Camera"
-                  className="flex h-9 w-9 sm:h-10 sm:w-auto sm:px-3 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#f2c16b]/32 bg-[#080d17]/90 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/70 active:scale-95"
+                  className="flex h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#f2c16b]/36 bg-[#080d17]/92 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/75 active:scale-95"
                 >
-                  <Camera className="h-4 w-4 shrink-0 text-[#f2c96b]" />
+                  <Camera className="h-[18px] w-[18px] shrink-0 text-[#f2c96b]" />
                   <span className="hidden sm:inline">Camera</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
                   aria-label="Settings"
-                  className="flex h-9 w-9 sm:h-10 sm:w-10 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/32 bg-[#080d17]/90 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/70 active:scale-95"
+                  className="flex h-10 w-10 sm:h-11 sm:w-11 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/36 bg-[#080d17]/92 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/75 active:scale-95"
                 >
-                  <Settings className="h-4 w-4 shrink-0 text-[#f2c96b]" />
+                  <Settings className="h-[18px] w-[18px] shrink-0 text-[#f2c96b]" />
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.toggleMute()}
                   aria-label={hud.muted ? 'Unmute' : 'Mute'}
-                  className="flex h-9 w-9 sm:h-10 sm:w-10 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/32 bg-[#080d17]/90 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/70 active:scale-95"
+                  className="flex h-10 w-10 sm:h-11 sm:w-11 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/36 bg-[#080d17]/92 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/75 active:scale-95"
                 >
                   {hud.muted ? (
-                    <VolumeX className="h-4 w-4 shrink-0 text-[#ef7b73]" />
+                    <VolumeX className="h-[18px] w-[18px] shrink-0 text-[#ef7b73]" />
                   ) : (
-                    <Volume2 className="h-4 w-4 shrink-0 text-[#f2c96b]" />
+                    <Volume2 className="h-[18px] w-[18px] shrink-0 text-[#f2c96b]" />
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => engineRef.current?.togglePause()}
                   aria-label="Pause"
-                  className="flex h-9 w-9 sm:h-10 sm:w-auto sm:px-3 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#f2c16b]/32 bg-[#080d17]/90 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/70 active:scale-95"
+                  className="flex h-10 w-10 sm:h-11 sm:w-auto sm:px-3.5 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#f2c16b]/36 bg-[#080d17]/92 text-xs font-semibold text-[#f3efe6] shadow-md transition-transform hover:border-[#f2c16b]/75 active:scale-95"
                 >
-                  <Pause className="h-4 w-4 shrink-0 text-[#f2c96b]" />
+                  <Pause className="h-[18px] w-[18px] shrink-0 text-[#f2c96b]" />
                   <span className="hidden sm:inline">Pause</span>
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Bottom Section: Subtitle cleanly at bottom (never over character's face!) + Joystick Left | Thumb Arc Right */}
+          {/* Bottom Section: Subtitle cleanly above controls on phones (never over character's face or buttons!), dead-center on desktop */}
           <div className="relative flex w-full min-w-0 flex-col gap-1.5">
             {hud.subtitle && (
-              <div className="mx-auto w-fit max-w-[min(460px,calc(100vw-20px))] sm:max-w-[min(440px,calc(100vw-360px))] break-words rounded-lg border border-[#f2c16b]/30 bg-[#070b14]/90 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center shadow-lg sm:mb-1 sm:absolute sm:bottom-0 sm:left-1/2 sm:-translate-x-1/2">
+              <div className="mx-auto w-fit max-w-[min(480px,calc(100vw-20px))] lg:max-w-[min(420px,calc(100vw-540px))] break-words rounded-lg border border-[#f2c16b]/30 bg-[#070b14]/90 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center shadow-lg lg:mb-1 lg:absolute lg:bottom-0 lg:left-1/2 lg:-translate-x-1/2">
                 <div className="flex flex-wrap items-center justify-center gap-x-1.5 text-[10px] sm:text-[11px] font-semibold leading-tight">
                   <span
                     className={
@@ -600,50 +681,62 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => engineRef.current?.triggerNearbyAction()}
-                  className="min-h-[40px] max-w-[56vw] truncate cursor-pointer rounded-xl border border-[#ffe1a0]/85 bg-[#286652]/95 px-3.5 text-xs sm:text-sm font-bold text-[#fff8e6] shadow-[0_6px_20px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,244,214,0.3)] transition-transform active:scale-95 hover:bg-[#337d65]"
+                  className="min-h-[44px] max-w-[58vw] truncate cursor-pointer rounded-xl border border-[#ffe1a0]/85 bg-[#286652]/95 px-4 text-xs sm:text-sm font-bold text-[#fff8e6] shadow-[0_6px_20px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,244,214,0.3)] transition-transform active:scale-95 hover:bg-[#337d65]"
                 >
                   {hud.nearbyAction.label}
                 </button>
               )}
 
               <div
-                className="text-right text-[9.5px] sm:text-[10px] font-medium text-[#e0d6c2]/90"
+                className="text-right text-[10px] sm:text-[11px] font-medium text-[#e0d6c2]/90"
                 style={{ textShadow: '0 1px 6px rgba(0,0,0,0.95)' }}
               >
                 ক্যামেরা: {CAMERA_LABELS_BN[hud.cameraMode]}
               </div>
 
               <div className="flex flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-2">
-                {hasCandleOption && (
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  {hasCandleOption && (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.toggleCandle()}
+                      className={`touch-none flex min-h-[46px] min-w-[66px] sm:min-h-[64px] sm:min-w-[82px] cursor-pointer flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 rounded-2xl border px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide shadow-[0_6px_20px_rgba(0,0,0,0.55)] transition-transform active:scale-95 ${
+                        hud.candleActive
+                          ? 'border-[#ffe39a] bg-[#b8671b]/95 text-[#fff8e6] shadow-[0_0_18px_rgba(255,176,66,0.35)]'
+                          : 'border-[#f2c16b]/42 bg-[#0a101d]/92 text-[#ebe3d3]'
+                      }`}
+                    >
+                      <Flame className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+                      <span className="whitespace-nowrap">
+                        {hud.candleActive
+                          ? `${Math.ceil(hud.candleSecondsLeft)}s`
+                          : `Candle ${hud.candlesCount}`}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => engineRef.current?.toggleCandle()}
-                    className={`touch-none flex min-h-[44px] min-w-[66px] sm:min-h-[58px] sm:min-w-[80px] cursor-pointer flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 rounded-2xl border px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10.5px] sm:text-xs font-bold tracking-wide shadow-[0_6px_20px_rgba(0,0,0,0.55)] transition-transform active:scale-95 ${
-                      hud.candleActive
-                        ? 'border-[#ffe39a] bg-[#b8671b]/95 text-[#fff8e6] shadow-[0_0_18px_rgba(255,176,66,0.35)]'
-                        : 'border-[#f2c16b]/38 bg-[#0a101d]/90 text-[#ebe3d3]'
-                    }`}
+                    onClick={() => engineRef.current?.triggerSearchHint()}
+                    className="touch-none flex min-h-[46px] min-w-[66px] sm:min-h-[64px] sm:min-w-[80px] cursor-pointer flex-row sm:flex-col items-center justify-center gap-1 sm:gap-0.5 rounded-2xl border border-[#72dc9f]/50 bg-[#0d1f1b]/92 px-2.5 py-1.5 sm:px-3 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide text-[#c8f7dc] shadow-[0_6px_20px_rgba(0,0,0,0.55)] transition-transform active:scale-95 hover:border-[#8feab6]"
                   >
-                    <Flame className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
-                    <span className="whitespace-nowrap">
-                      {hud.candleActive
-                        ? `${Math.ceil(hud.candleSecondsLeft)}s`
-                        : `Candle ${hud.candlesCount}`}
-                    </span>
+                    <Search className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+                    <span>Search</span>
                   </button>
-                )}
+                </div>
 
                 <div className="flex items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     onClick={() => engineRef.current?.toggleRunning()}
-                    className={`touch-none flex min-h-[48px] min-w-[58px] sm:min-h-[58px] sm:min-w-[80px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-2.5 py-1.5 sm:px-3 sm:py-2 text-[10.5px] sm:text-xs font-bold tracking-wide shadow-[0_6px_20px_rgba(0,0,0,0.55)] transition-transform active:scale-95 ${
+                    aria-pressed={hud.running}
+                    className={`touch-none flex min-h-[56px] min-w-[68px] sm:min-h-[64px] sm:min-w-[84px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border-2 px-3 py-1.5 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide shadow-[0_6px_22px_rgba(0,0,0,0.58)] transition-transform active:scale-95 ${
                       hud.running
-                        ? 'border-[#80e0ab] bg-[#2c8256]/95 text-[#f4fff8] shadow-[0_0_16px_rgba(92,212,150,0.3)]'
-                        : 'border-[#f2c16b]/38 bg-[#0a101d]/90 text-[#ebe3d3]'
+                        ? 'border-[#80e0ab] bg-[#2c8256]/96 text-[#f4fff8] shadow-[0_0_20px_rgba(92,212,150,0.38)]'
+                        : 'border-[#f2c16b]/44 bg-[#0a101d]/92 text-[#ebe3d3]'
                     }`}
                   >
-                    <Footprints className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+                    <Footprints className="h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
                     <span>Run</span>
                   </button>
 
@@ -651,16 +744,17 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => engineRef.current?.toggleTorch()}
-                      className={`touch-none flex min-h-[48px] min-w-[62px] sm:min-h-[58px] sm:min-w-[86px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-[10.5px] sm:text-xs font-bold tracking-wide shadow-[0_6px_20px_rgba(0,0,0,0.55)] transition-transform active:scale-95 ${
+                      aria-pressed={hud.torchOn}
+                      className={`touch-none flex min-h-[56px] min-w-[72px] sm:min-h-[64px] sm:min-w-[90px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border-2 px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-bold tracking-wide shadow-[0_6px_22px_rgba(0,0,0,0.58)] transition-transform active:scale-95 ${
                         hud.torchOn
-                          ? 'border-[#ffe39a] bg-[#d98c2b]/95 text-[#160f05] shadow-[0_0_18px_rgba(244,178,86,0.35),inset_0_1px_0_rgba(255,244,214,0.45)]'
-                          : 'border-[#f2c16b]/38 bg-[#0a101d]/90 text-[#ebe3d3]'
+                          ? 'border-[#ffe39a] bg-[#d98c2b]/96 text-[#160f05] shadow-[0_0_20px_rgba(244,178,86,0.4),inset_0_1px_0_rgba(255,244,214,0.45)]'
+                          : 'border-[#f2c16b]/44 bg-[#0a101d]/92 text-[#ebe3d3]'
                       }`}
                     >
                       {hud.torchOn ? (
-                        <Flashlight className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+                        <Flashlight className="h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
                       ) : (
-                        <FlashlightOff className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+                        <FlashlightOff className="h-5 w-5 sm:h-6 sm:w-6 shrink-0" />
                       )}
                       <span>Torch</span>
                     </button>

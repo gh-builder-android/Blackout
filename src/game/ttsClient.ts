@@ -69,7 +69,7 @@ export class StaticVoiceCache {
       try {
         for (const url of candidates) {
           try {
-            const res = await fetch(url, { method: 'GET' });
+            const res = await fetch(url, { method: 'GET', cache: 'no-cache' });
             if (!res.ok) continue;
             const ct = res.headers.get('content-type') || '';
             // Guard against SPA HTML 404 fallback pages returning 200 OK
