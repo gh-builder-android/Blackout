@@ -562,10 +562,12 @@ export default function App() {
                 </button>
               </div>
             </div>
+          </div>
 
-            {/* Compact Subtitle Strip tucked directly below the top bar */}
+          {/* Bottom Section: Subtitle cleanly at bottom (never over character's face!) + Joystick Left | Thumb Arc Right */}
+          <div className="relative flex w-full min-w-0 flex-col gap-1.5">
             {hud.subtitle && (
-              <div className="mx-auto max-w-[min(460px,calc(100vw-20px))] break-words rounded-lg border border-[#f2c16b]/30 bg-[#070b14]/92 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center shadow-lg">
+              <div className="mx-auto w-fit max-w-[min(460px,calc(100vw-20px))] sm:max-w-[min(440px,calc(100vw-360px))] break-words rounded-lg border border-[#f2c16b]/30 bg-[#070b14]/90 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center shadow-lg sm:mb-1 sm:absolute sm:bottom-0 sm:left-1/2 sm:-translate-x-1/2">
                 <div className="flex flex-wrap items-center justify-center gap-x-1.5 text-[10px] sm:text-[11px] font-semibold leading-tight">
                   <span
                     className={
@@ -589,9 +591,7 @@ export default function App() {
                 <p className="mt-0.5 break-words text-[10.5px] sm:text-xs leading-snug text-[#f7f2e8]">{hud.subtitle.text}</p>
               </div>
             )}
-          </div>
 
-          {/* Bottom Controls Row: Joystick Left | Ergonomic Thumb Arc Right (zero overflow even on 320px phones) */}
           <div className="flex w-full min-w-0 items-end justify-between gap-2">
             <VirtualJoystick onChange={(x, y) => engineRef.current?.setJoystick(x, y)} />
 
@@ -668,6 +668,7 @@ export default function App() {
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </div>
       )}
