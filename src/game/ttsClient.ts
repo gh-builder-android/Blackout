@@ -58,8 +58,13 @@ export class StaticVoiceCache {
           body: JSON.stringify({ lineId, levelId }),
         });
         if (!res.ok) {
-          // Back off on quota / missing key / transient failure
-          const backoffMs = res.status === 503 ? 120_000 : res.status === 429 ? 60_000 : 15_000;
+          // Back off on quota, missing key, or static hosts where /api/tts is absent
+          const backoffMs =
+            res.status === 503 || res.status === 404 || res.status === 405
+              ? 300_000
+              : res.status === 429
+                ? 60_000
+                : 15_000;
           this.failedApiUntil.set(cacheKey, Date.now() + backoffMs);
           return null;
         }
