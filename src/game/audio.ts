@@ -1,5 +1,4 @@
 import { DIALOGUE_LINES, DialogueLine, SISTER_CALL_IDS } from './dialogue';
-import { speakOnDevice, stopDeviceVoice } from './deviceVoice';
 import { resolveLine } from './voiceLine';
 import { StaticVoiceCache } from './ttsClient';
 
@@ -129,12 +128,13 @@ export class GameAudioEngine {
   }
 
   private preload(): void {
-    if (!this.ctx) return;
-    const ids = [...SISTER_CALL_IDS, `lvl_${this.levelId}_intro`, 'shop_charge', 'sis_found', 'bro_found_sister'];
-    this.ttsCache.preloadLines(
-      ids.flatMap((id) => resolveLine(id, this.levelId)?.file ?? []),
-      this.ctx
-    );
+    if (!this.ctx || !this.voiceEnabled || !this.soundEnabled || this.muted) return;
+    const ids = [SISTER_CALL_IDS[0], `lvl_${this.levelId}_intro`];
+    const entries = ids.flatMap((id) => {
+      const r = resolveLine(id, this.levelId);
+      return r ? [{ id: r.id, file: r.file }] : [];
+    });
+    this.ttsCache.preloadLines(entries, this.levelId, this.ctx);
   }
 
   private updateAmbienceDucking(): void {
@@ -275,7 +275,7 @@ export class GameAudioEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (muted) stopDeviceVoice();
+    if (muted) this.stopAllVoices();
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.getEffectiveMasterGain(), this.ctx.currentTime, 0.05);
     }
@@ -289,10 +289,9 @@ export class GameAudioEngine {
       this.masterGain.gain.setTargetAtTime(this.getEffectiveMasterGain(), this.ctx.currentTime, 0.05);
     }
     if (this.voiceGain && this.ctx) {
-      this.voiceGain.gain.setTargetAtTime(voiceEnabled ? 1.08 : 0, this.ctx.currentTime, 0.05);
+      this.voiceGain.gain.setTargetAtTime(voiceEnabled ? 1.15 : 0, this.ctx.currentTime, 0.05);
     }
-    if (!voiceEnabled || !soundEnabled) stopDeviceVoice();
-    if (!voiceEnabled && this.activeSource) {
+    if ((!voiceEnabled || !soundEnabled) && this.activeSource) {
       try {
         this.activeSource.stop();
       } catch {
@@ -398,7 +397,6 @@ export class GameAudioEngine {
 
   stopAllVoices(): void {
     this.speechGeneration++;
-    stopDeviceVoice();
     this.voiceQueue = [];
     if (this.queueTimer !== null) {
       window.clearTimeout(this.queueTimer);
@@ -814,43 +812,14 @@ export class GameAudioEngine {
       }
     }
 
-    const buf = await this.ttsCache.getAudioBuffer(line.file, this.ctx);
+    const buf = await this.ttsCache.getAudioBuffer(line.id, line.file, this.levelId, this.ctx);
     if (gen !== this.speechGeneration) return;
 
+    // Only play genuine human-acted voice audio; never fall back to robotic device speechSynthesis
     if (!buf || !this.ctx || !this.voiceGain) {
-      // দূরের ডাক আস্তে, কাছের ডাক জোরে
-      const near =
-        item.kind === 'spatial' && item.distance !== undefined && item.maxHearDistance
-          ? 0.3 + 0.7 * Math.max(0, 1 - item.distance / item.maxHearDistance)
-          : 1;
-      const spoken = speakOnDevice(line.text, line.speaker, near * this.soundVolume, () => finishWithDelay(320));
-      if (spoken) {
-        item.onSubtitle({
-          lineId: line.id,
-          speaker: line.speaker,
-          speakerLabel: line.speakerLabel,
-          text: line.text,
-          hint: item.hint,
-          durationMs: Math.max(3000, line.text.length * 95),
-        });
-        return;
-      }
-      // Subtitle fallback stays on screen for natural reading duration without overlapping
-      this.queueTimer = window.setTimeout(() => {
-        this.queueTimer = null;
-        finishWithDelay(260);
-      }, fallbackDuration);
+      finishWithDelay(200);
       return;
     }
-
-    item.onSubtitle({
-      lineId: line.id,
-      speaker: line.speaker,
-      speakerLabel: line.speakerLabel,
-      text: line.text,
-      hint: item.hint,
-      durationMs: Math.max(2500, buf.duration * 1000 + 550),
-    });
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -859,30 +828,60 @@ export class GameAudioEngine {
       const panner = this.ctx.createPanner();
       panner.panningModel = 'HRTF';
       panner.distanceModel = 'inverse';
-      panner.refDistance = 4.2;
-      panner.rolloffFactor = 1.15;
+      panner.refDistance = 4.6;
+      panner.rolloffFactor = 1.1;
       panner.maxDistance = item.maxHearDistance;
       if (panner.positionX) {
         panner.positionX.value = item.sisterPos.x;
         panner.positionY.value = item.sisterPos.y;
         panner.positionZ.value = item.sisterPos.z;
       }
-      const proximityGain = this.ctx.createGain();
+
       const norm = Math.max(0, Math.min(1, 1 - item.distance / item.maxHearDistance));
-      proximityGain.gain.value = 0.26 + norm * norm * 0.94;
-      src.connect(panner);
+      // Distance air absorption: natural clarity up close, softly warm and distant far away
+      const airFilter = this.ctx.createBiquadFilter();
+      airFilter.type = 'lowpass';
+      airFilter.frequency.value = 1650 + norm * 6500;
+      airFilter.Q.value = 0.6;
+
+      const proximityGain = this.ctx.createGain();
+      proximityGain.gain.value = 0.34 + norm * norm * 0.86;
+
+      // Subtle alley slapback echo so distant calls feel truly inside a narrow night alley
+      const echoDelay = this.ctx.createDelay(0.6);
+      echoDelay.delayTime.value = 0.23;
+      const echoFilter = this.ctx.createBiquadFilter();
+      echoFilter.type = 'lowpass';
+      echoFilter.frequency.value = 1900;
+      const echoGain = this.ctx.createGain();
+      echoGain.gain.value = (1 - norm * 0.65) * 0.22;
+
+      src.connect(airFilter);
+      airFilter.connect(panner);
       panner.connect(proximityGain);
       proximityGain.connect(this.voiceGain);
+
+      panner.connect(echoDelay);
+      echoDelay.connect(echoFilter);
+      echoFilter.connect(echoGain);
+      echoGain.connect(this.voiceGain);
+
       this.activeSisterPanner = panner;
     } else {
+      const warmFilter = this.ctx.createBiquadFilter();
+      warmFilter.type = 'lowshelf';
+      warmFilter.frequency.value = 210;
+      warmFilter.gain.value = 2.0;
+
       const g = this.ctx.createGain();
-      g.gain.value = 1.0;
-      src.connect(g);
+      g.gain.value = 1.05;
+      src.connect(warmFilter);
+      warmFilter.connect(g);
       g.connect(this.voiceGain);
     }
 
     this.activeSource = src;
-    src.onended = () => finishWithDelay(360);
+    src.onended = () => finishWithDelay(380);
     src.start();
   }
 

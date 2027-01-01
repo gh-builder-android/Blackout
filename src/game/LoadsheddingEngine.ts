@@ -94,8 +94,8 @@ const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
 };
 
 const PLAYER_RADIUS = 0.46;
-const WALK_SPEED = 3.6;
-const RUN_SPEED = 6.4;
+const WALK_SPEED = 3.5;
+const RUN_SPEED = 6.9;
 const SISTER_FIND_DIST = 2.55;
 const INTERACT_DIST = 3.7;
 const CAMERA_WALL_MARGIN = 0.36;
@@ -142,6 +142,7 @@ export class LoadsheddingEngine {
   private settings: GameSettings;
   private lastSisterIndex: Record<number, number> = {};
   private cameraMode: CameraMode = 'third';
+  private baseFov = 62;
   private battery = 18;
   private torchOn = true;
   private running = false;
@@ -280,7 +281,9 @@ export class LoadsheddingEngine {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.12, 160);
+    const aspect = width / height;
+    this.baseFov = this.computeBaseFov(aspect);
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, aspect, 0.12, 160);
     this.renderer.setSize(width, height, false);
 
     // Richer cool moonlight + warm/cool hemisphere fill so alleys read clearly without washing out darkness
@@ -347,6 +350,7 @@ export class LoadsheddingEngine {
     this.handleKeyUpBound = this.handleKeyUp.bind(this);
     this.handleBlurBound = () => this.keys.clear();
     window.addEventListener('resize', this.handleResizeBound);
+    window.addEventListener('orientationchange', this.handleResizeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
     window.addEventListener('keyup', this.handleKeyUpBound);
     window.addEventListener('blur', this.handleBlurBound);
@@ -986,10 +990,17 @@ export class LoadsheddingEngine {
     }
   }
 
-  private setSubtitle(sub: SubtitlePayload): void {
-    this.subtitle = sub;
-    this.subtitleExpiresAt = performance.now() + sub.durationMs;
-    this.emitHud(true);
+  private setSubtitle(_sub: SubtitlePayload): void {
+    // Subtitles disabled per user preference so the viewport stays unobstructed in landscape & portrait
+    this.subtitle = null;
+    this.subtitleExpiresAt = 0;
+  }
+
+  private computeBaseFov(aspect: number): number {
+    if (aspect >= 1.2) return 62;
+    if (aspect >= 0.9) return 68;
+    // Widen vertical FOV on narrow portrait phones so alleys stay comfortably visible
+    return Math.min(84, 68 + (0.9 - aspect) * 32);
   }
 
   private computeNearbyAction(): NearbyAction | null {
@@ -1504,7 +1515,12 @@ export class LoadsheddingEngine {
     const mag = Math.hypot(ix, iy);
     const hasMove = mag > 0.06;
     const targetSpeed = hasMove ? maxSpeed * Math.min(1, mag) : 0;
-    this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, hasMove ? 8.5 : 9.0, dt);
+    this.currentSpeed = THREE.MathUtils.damp(
+      this.currentSpeed,
+      targetSpeed,
+      hasMove ? (isRunningNow ? 13.0 : 9.0) : 9.5,
+      dt
+    );
     const walkBlend = Math.min(1, this.currentSpeed / WALK_SPEED);
     const runBlend = Math.max(0, Math.min(1, (this.currentSpeed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)));
     const moveBlend = walkBlend;
@@ -1622,9 +1638,15 @@ export class LoadsheddingEngine {
       sy = (Math.random() - 0.5) * 0.12;
     }
 
+    const targetFov = this.baseFov + runBlend * 6.5;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
+      this.camera.updateProjectionMatrix();
+    }
+
     if (this.cameraMode === 'third') {
-      const camDist = 4.6;
-      const camH = 1.9 + this.camPitch * 2.3;
+      const camDist = this.camera.aspect < 0.85 ? 5.25 : 4.6;
+      const camH = (this.camera.aspect < 0.85 ? 2.1 : 1.9) + this.camPitch * 2.3;
       const desiredX = this.playerX + Math.sin(this.camYaw) * camDist;
       const desiredZ = this.playerZ + Math.cos(this.camYaw) * camDist;
       const safe = this.computeSafeCameraPos(this.playerX, this.playerZ, desiredX, desiredZ);
@@ -1851,7 +1873,10 @@ export class LoadsheddingEngine {
   private handleResize(): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.baseFov = this.computeBaseFov(aspect);
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
   }
@@ -1872,6 +1897,8 @@ export class LoadsheddingEngine {
       this.triggerNearbyAction();
     } else if (e.code === 'KeyK' && this.phase === 'playing') {
       this.toggleCandle();
+    } else if (e.code === 'KeyR' && this.phase === 'playing') {
+      this.toggleRunning();
     } else if (e.code === 'Enter' && this.phase === 'title') {
       this.openLevelSelect();
     }
@@ -1886,6 +1913,7 @@ export class LoadsheddingEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResizeBound);
+    window.removeEventListener('orientationchange', this.handleResizeBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
     window.removeEventListener('keyup', this.handleKeyUpBound);
     window.removeEventListener('blur', this.handleBlurBound);

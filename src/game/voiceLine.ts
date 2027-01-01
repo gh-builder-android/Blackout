@@ -1,5 +1,6 @@
-import { DIALOGUE_LINES, DialogueLine } from './dialogue';
-import { fillNames } from './names';
+import { DIALOGUE_LINES } from './dialogue.ts';
+import type { DialogueLine } from './dialogue.ts';
+import { fillNames } from './names.ts';
 
 // নাম আছে এমন সংলাপের MP3 লেভেল অনুযায়ী আলাদা: public/voice/L3/sis_found.mp3
 export function resolveLine(lineId: string, levelId: number): DialogueLine | null {
