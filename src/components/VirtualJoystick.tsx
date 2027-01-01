@@ -147,7 +147,7 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ onChange }) =>
   return (
     <div
       ref={baseRef}
-      className="joystick-responsive touch-none pointer-events-auto relative shrink-0 flex items-center justify-center rounded-full border-2 border-[#f2c16b]/42 bg-[#0a0f1a]/64 backdrop-blur-[2px] shadow-[0_6px_24px_rgba(0,0,0,0.48)]"
+      className="joystick-responsive touch-none pointer-events-auto relative shrink-0 flex items-center justify-center rounded-full border-2 border-[#f2c16b]/42 bg-[#0a0f1a]/72 shadow-[0_6px_24px_rgba(0,0,0,0.48)]"
       aria-label="Move Joystick"
     >
       <span className="absolute top-2 h-1 w-1 rounded-full bg-[#f2c16b]/50" />

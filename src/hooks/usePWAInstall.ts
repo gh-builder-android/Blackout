@@ -5,11 +5,20 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+type OrientationLockable = ScreenOrientation & {
+  lock?: (orientation: 'portrait' | 'landscape' | 'any') => Promise<void>;
+  unlock?: () => void;
+};
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= window.innerHeight : true
+  );
+  const [orientationHint, setOrientationHint] = useState<string | null>(null);
 
   useEffect(() => {
     const checkStandalone = () =>
@@ -21,6 +30,11 @@ export function usePWAInstall() {
 
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
+
+    const updateOrient = () => {
+      setIsLandscape(window.innerWidth >= window.innerHeight);
+    };
+    updateOrient();
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -39,6 +53,8 @@ export function usePWAInstall() {
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
+    window.addEventListener('resize', updateOrient);
+    window.addEventListener('orientationchange', updateOrient);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     onFullscreenChange();
@@ -46,6 +62,8 @@ export function usePWAInstall() {
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
+      window.removeEventListener('resize', updateOrient);
+      window.removeEventListener('orientationchange', updateOrient);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     };
@@ -84,6 +102,49 @@ export function usePWAInstall() {
     }
   };
 
+  const toggleOrientation = async (): Promise<void> => {
+    const target: 'landscape' | 'portrait' = isLandscape ? 'portrait' : 'landscape';
+    setOrientationHint(null);
+    const orientation = window.screen?.orientation as OrientationLockable | undefined;
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+
+    // Android Chrome requires fullscreen before allowing programmatic orientation lock
+    if (!(document.fullscreenElement || doc.webkitFullscreenElement)) {
+      try {
+        if (root.requestFullscreen) await root.requestFullscreen();
+        else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+      } catch {
+        // Proceed anyway to try orientation.lock directly
+      }
+    }
+
+    if (orientation?.lock) {
+      try {
+        await orientation.lock(target);
+        setIsLandscape(target === 'landscape');
+        return;
+      } catch {
+        setOrientationHint(
+          target === 'landscape'
+            ? 'ফোনটি আড়াআড়ি (Landscape) ঘোরাও — ব্রাউজার অটো-রোটেট লক করতে দেয়নি।'
+            : 'ফোনটি খাড়া (Portrait) ঘোরাও — ব্রাউজার অটো-রোটেট লক করতে দেয়নি।'
+        );
+        window.setTimeout(() => setOrientationHint(null), 3500);
+        return;
+      }
+    }
+
+    setOrientationHint(
+      target === 'landscape'
+        ? 'ফোনটি আড়াআড়ি (Landscape) ঘোরাও।'
+        : 'ফোনটি খাড়া (Portrait) ঘোরাও।'
+    );
+    window.setTimeout(() => setOrientationHint(null), 3500);
+  };
+
   const canFullscreen =
     typeof document !== 'undefined' &&
     Boolean(
@@ -100,5 +161,8 @@ export function usePWAInstall() {
     isFullscreen,
     canFullscreen,
     toggleFullscreen,
+    isLandscape,
+    toggleOrientation,
+    orientationHint,
   };
 }

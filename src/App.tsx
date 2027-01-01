@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   Settings,
   Sparkles,
   Star,
@@ -609,7 +610,7 @@ export default function App() {
               {isOpenWorld && <MiniRadar playerYaw={hud.playerYaw} markers={hud.radarMarkers} />}
 
               <div className="flex flex-col gap-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 w-fit max-w-full rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/82 backdrop-blur-sm px-2 sm:px-2.5 py-1 sm:py-1.5 shadow-md">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 w-fit max-w-full rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/88 px-2 sm:px-2.5 py-1 sm:py-1.5 shadow-md">
                   <div className={`flex items-center gap-1 ${isLowBattery ? 'low-batt-blink' : ''}`}>
                     <svg width="22" height="11" viewBox="0 0 28 14" aria-hidden="true" className="shrink-0">
                       <rect x="1" y="1" width="23" height="12" rx="2.5" fill="none" stroke="#d9d0be" strokeWidth="1.5" />
@@ -655,7 +656,7 @@ export default function App() {
 
                 {/* Compact Task / Clue / Event badges */}
                 <div className="flex flex-wrap items-center gap-1 min-w-0">
-                  <div className="inline-flex w-fit max-w-full items-center gap-1 rounded-lg border border-[#f2c16b]/26 bg-[#101726]/82 backdrop-blur-sm px-2 py-0.5 text-[10px] sm:text-[11px] text-[#ffe3a3]">
+                  <div className="inline-flex w-fit max-w-full items-center gap-1 rounded-lg border border-[#f2c16b]/26 bg-[#101726]/88 px-2 py-0.5 text-[10px] sm:text-[11px] text-[#ffe3a3]">
                     {isOpenWorld && hud.owSisterFound ? (
                       <>
                         <Sparkles className="h-3 w-3 shrink-0 text-[#72dc9f]" />
@@ -701,10 +702,19 @@ export default function App() {
             <div className="pointer-events-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
+                {...instantTouch(() => void pwa.toggleOrientation())}
+                title={pwa.isLandscape ? 'পোর্ট্রেটে যাও' : 'ল্যান্ডস্কেপে যাও'}
+                aria-label={pwa.isLandscape ? 'Switch to Portrait' : 'Switch to Landscape'}
+                className="touch-none flex h-8 w-8 sm:h-9 sm:w-9 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/88 text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+              >
+                <RotateCw className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#73e8ad]" />
+              </button>
+              <button
+                type="button"
                 {...instantTouch(() => engineRef.current?.cycleCamera())}
                 title={CAMERA_LABELS_BN[hud.cameraMode]}
                 aria-label="Camera"
-                className="touch-none flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/82 backdrop-blur-sm text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                className="touch-none flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/88 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
               >
                 <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#f2c96b]" />
                 <span className="hidden md:inline">Camera</span>
@@ -713,7 +723,7 @@ export default function App() {
                 type="button"
                 {...instantTouch(() => setSettingsOpen(true))}
                 aria-label="Settings"
-                className="touch-none flex h-8 w-8 sm:h-9 sm:w-9 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/82 backdrop-blur-sm text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                className="touch-none flex h-8 w-8 sm:h-9 sm:w-9 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/88 text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
               >
                 <Settings className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#f2c96b]" />
               </button>
@@ -721,7 +731,7 @@ export default function App() {
                 type="button"
                 {...instantTouch(() => engineRef.current?.toggleMute())}
                 aria-label="Mute"
-                className="touch-none flex h-8 w-8 sm:h-9 sm:w-9 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/82 backdrop-blur-sm text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                className="touch-none flex h-8 w-8 sm:h-9 sm:w-9 cursor-pointer items-center justify-center rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/88 text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
               >
                 {hud.muted ? (
                   <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#ef7b73]" />
@@ -733,7 +743,7 @@ export default function App() {
                 type="button"
                 {...instantTouch(() => engineRef.current?.togglePause())}
                 aria-label="Pause"
-                className="touch-none flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/82 backdrop-blur-sm text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
+                className="touch-none flex h-8 w-8 sm:h-9 sm:w-auto sm:px-2.5 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[#f2c16b]/28 bg-[#090e19]/88 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]/65 active:scale-95"
               >
                 <Pause className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#f2c96b]" />
                 <span className="hidden md:inline">Pause</span>
@@ -762,10 +772,10 @@ export default function App() {
                   <button
                     type="button"
                     {...instantTouch(() => engineRef.current?.toggleCandle())}
-                    className={`touch-none flex h-[48px] w-[48px] sm:h-[54px] sm:w-[54px] cursor-pointer flex-col items-center justify-center rounded-full border text-[9px] sm:text-[10px] font-bold shadow-xl backdrop-blur-sm transition-all active:scale-95 ${
+                    className={`touch-none flex h-[48px] w-[48px] sm:h-[54px] sm:w-[54px] cursor-pointer flex-col items-center justify-center rounded-full border text-[9px] sm:text-[10px] font-bold shadow-xl transition-transform active:scale-95 ${
                       hud.candleActive
                         ? 'border-[#ffe39a] bg-[#b8671b]/95 text-[#fff8e6] shadow-[0_0_16px_rgba(255,168,60,0.48)]'
-                        : 'border-[#f2c16b]/42 bg-[#0b111d]/82 text-[#e6dfd0]'
+                        : 'border-[#f2c16b]/42 bg-[#0b111d]/88 text-[#e6dfd0]'
                     }`}
                   >
                     <Flame className="h-4 w-4" />
@@ -780,10 +790,10 @@ export default function App() {
                     type="button"
                     {...instantTouch(() => engineRef.current?.toggleRunning())}
                     aria-pressed={hud.running}
-                    className={`touch-none flex h-[54px] w-[54px] sm:h-[62px] sm:w-[62px] cursor-pointer flex-col items-center justify-center rounded-full border-2 text-[10px] sm:text-[11px] font-bold shadow-xl backdrop-blur-sm transition-all active:scale-95 ${
+                    className={`touch-none flex h-[54px] w-[54px] sm:h-[62px] sm:w-[62px] cursor-pointer flex-col items-center justify-center rounded-full border-2 text-[10px] sm:text-[11px] font-bold shadow-xl transition-transform active:scale-95 ${
                       hud.running
                         ? 'border-[#86f0b5] bg-[#248252]/95 text-[#f4fff8] shadow-[0_0_20px_rgba(88,224,148,0.5)]'
-                        : 'border-[#f2c16b]/42 bg-[#0b111d]/82 text-[#e6dfd0]'
+                        : 'border-[#f2c16b]/42 bg-[#0b111d]/88 text-[#e6dfd0]'
                     }`}
                   >
                     <Footprints className={`h-5 w-5 ${hud.running ? 'animate-pulse' : ''}`} />
@@ -794,10 +804,10 @@ export default function App() {
                     type="button"
                     {...instantTouch(() => engineRef.current?.toggleTorch())}
                     aria-pressed={hud.torchOn}
-                    className={`touch-none flex h-[64px] w-[64px] sm:h-[74px] sm:w-[74px] cursor-pointer flex-col items-center justify-center rounded-full border-2 text-[10px] sm:text-xs font-bold shadow-2xl backdrop-blur-sm transition-all active:scale-95 ${
+                    className={`touch-none flex h-[64px] w-[64px] sm:h-[74px] sm:w-[74px] cursor-pointer flex-col items-center justify-center rounded-full border-2 text-[10px] sm:text-xs font-bold shadow-2xl transition-transform active:scale-95 ${
                       hud.torchOn
                         ? 'border-[#ffe6a6] bg-gradient-to-b from-[#ea9e3b] to-[#c97a1d] text-[#160f05] shadow-[0_0_22px_rgba(255,198,96,0.45)]'
-                        : 'border-[#f2c16b]/42 bg-[#0b111d]/82 text-[#e6dfd0]'
+                        : 'border-[#f2c16b]/42 bg-[#0b111d]/88 text-[#e6dfd0]'
                     }`}
                   >
                     {hud.torchOn ? (
@@ -950,8 +960,16 @@ export default function App() {
                 </div>
               </div>
 
-              {/* App Install (PWA) & Fullscreen controls */}
+              {/* App Install (PWA), Orientation & Fullscreen controls */}
               <div className="border-t border-[#f2c16b]/18 pt-3 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => void pwa.toggleOrientation()}
+                  className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#73e8ad]/40 bg-[#10241d] px-3 text-xs font-semibold text-[#d8ffea] hover:border-[#8ef0bc] active:scale-[0.98]"
+                >
+                  <RotateCw className="h-4 w-4 text-[#73e8ad]" />
+                  <span>{pwa.isLandscape ? 'পোর্ট্রেট মোডে যাও (Portrait)' : 'ল্যান্ডস্কেপ মোডে যাও (Landscape)'}</span>
+                </button>
                 {pwa.canFullscreen && (
                   <button
                     type="button"
@@ -1138,6 +1156,15 @@ export default function App() {
               <div className="splash-bar-sweep h-full w-2/5 rounded-full bg-gradient-to-r from-[#d98a2b] via-[#ffd780] to-[#d98a2b]" />
             </div>
           </div>
+        </div>
+      )}
+      {/* Orientation hint toast when browser restricts programmatic rotation */}
+      {pwa.orientationHint && (
+        <div
+          role="status"
+          className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[min(92vw,360px)] -translate-x-1/2 rounded-xl border border-[#f2c16b]/45 bg-[#0e1524]/95 px-3.5 py-2 text-center text-xs font-medium text-[#ffe8b3] shadow-2xl"
+        >
+          {pwa.orientationHint}
         </div>
       )}
     </div>

@@ -128,6 +128,8 @@ const _camPos = new THREE.Vector3();
 const _lookAtPos = new THREE.Vector3();
 const _torchWorldPos = new THREE.Vector3();
 const _torchTargetPos = new THREE.Vector3();
+const _bgColorNight = new THREE.Color(0x091020);
+const _bgColorPower = new THREE.Color(0x202b3d);
 
 function detectSoftwareWebGl(): boolean {
   try {
@@ -283,15 +285,9 @@ export class LoadsheddingEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
-    const targetPr =
-      this.isSoftwareGl || this.settings.quality === 'low'
-        ? 1
-        : this.settings.quality === 'medium'
-          ? Math.min(window.devicePixelRatio || 1, 1.5)
-          : Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(targetPr);
+    this.renderer.setPixelRatio(this.computeTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.quality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -320,8 +316,9 @@ export class LoadsheddingEngine {
     this.moonLight = new THREE.DirectionalLight(0xb2cef5, 0.78);
     this.moonLight.position.set(22, 34, -22);
     if (!this.isSoftwareGl) {
-      this.moonLight.castShadow = this.settings.quality !== 'low';
-      this.moonLight.shadow.mapSize.set(1024, 1024);
+      const moonSize = this.settings.quality === 'high' ? 1024 : 512;
+      this.moonLight.castShadow = this.settings.quality === 'high';
+      this.moonLight.shadow.mapSize.set(moonSize, moonSize);
       this.moonLight.shadow.camera.near = 2;
       this.moonLight.shadow.camera.far = 110;
       const d = 38;
@@ -331,7 +328,7 @@ export class LoadsheddingEngine {
       this.moonLight.shadow.camera.bottom = -d;
       this.moonLight.shadow.bias = -0.0005;
       this.moonLight.shadow.normalBias = 0.025;
-      this.moonLight.shadow.radius = 3;
+      this.moonLight.shadow.radius = 2.5;
     }
     this.scene.add(this.moonLight);
 
@@ -622,12 +619,13 @@ export class LoadsheddingEngine {
     this.torchLight = new THREE.SpotLight(0xfff1d2, 52, 26, 0.5, 0.85, 1.3);
     this.torchLight.castShadow = !this.isSoftwareGl && this.settings.quality !== 'low';
     if (!this.isSoftwareGl) {
-      this.torchLight.shadow.mapSize.set(1024, 1024);
+      const torchSize = this.settings.quality === 'high' ? 1024 : 512;
+      this.torchLight.shadow.mapSize.set(torchSize, torchSize);
       this.torchLight.shadow.camera.near = 0.3;
       this.torchLight.shadow.camera.far = 28;
       this.torchLight.shadow.bias = -0.0005;
       this.torchLight.shadow.normalBias = 0.025;
-      this.torchLight.shadow.radius = 4;
+      this.torchLight.shadow.radius = 3;
     }
     this.torchLight.target = this.torchTarget;
     this.worldGroup.add(this.torchLight);
@@ -974,22 +972,40 @@ export class LoadsheddingEngine {
     }
   }
 
+  private computeTargetPixelRatio(): number {
+    if (this.isSoftwareGl || this.settings.quality === 'low') return 1;
+    const dpr = window.devicePixelRatio || 1;
+    return this.settings.quality === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5);
+  }
+
   updateSettings(partial: Partial<GameSettings>): void {
     this.settings = { ...this.settings, ...partial };
     saveSettings(this.settings);
     this.audio.applySettings(this.settings.soundEnabled, this.settings.soundVolume, this.settings.voiceEnabled);
 
-    const targetPr =
-      this.isSoftwareGl || this.settings.quality === 'low'
-        ? 1
-        : this.settings.quality === 'medium'
-          ? Math.min(window.devicePixelRatio || 1, 1.5)
-          : Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(targetPr);
+    this.renderer.setPixelRatio(this.computeTargetPixelRatio());
     const shadows = !this.isSoftwareGl && this.settings.quality !== 'low';
+    const highShadows = !this.isSoftwareGl && this.settings.quality === 'high';
     this.renderer.shadowMap.enabled = shadows;
-    if (this.moonLight) this.moonLight.castShadow = shadows;
-    if (this.torchLight) this.torchLight.castShadow = shadows;
+    this.renderer.shadowMap.needsUpdate = true;
+    if (this.moonLight) {
+      this.moonLight.castShadow = highShadows;
+      const ms = highShadows ? 1024 : 512;
+      if (this.moonLight.shadow.mapSize.x !== ms) {
+        this.moonLight.shadow.mapSize.set(ms, ms);
+        this.moonLight.shadow.map?.dispose();
+        this.moonLight.shadow.map = null;
+      }
+    }
+    if (this.torchLight) {
+      this.torchLight.castShadow = shadows;
+      const ts = highShadows ? 1024 : 512;
+      if (this.torchLight.shadow.mapSize.x !== ts) {
+        this.torchLight.shadow.mapSize.set(ts, ts);
+        this.torchLight.shadow.map?.dispose();
+        this.torchLight.shadow.map = null;
+      }
+    }
     if (this.fireflies) this.fireflies.visible = this.settings.quality !== 'low';
     this.handleResize();
     this.emitHud(true);
@@ -1478,14 +1494,15 @@ export class LoadsheddingEngine {
       const targetFog = powerLit ? 0.02 : this.level.config.hasRain ? 0.041 : 0.036;
       this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFog, 2.5, dt);
     }
-    const targetBgHex = powerLit ? 0x202b3d : 0x091020;
     if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.lerp(new THREE.Color(targetBgHex), 1 - Math.exp(-2.8 * dt));
+      this.scene.background.lerp(powerLit ? _bgColorPower : _bgColorNight, 1 - Math.exp(-2.8 * dt));
     }
     for (const mat of this.houseWindowMats) {
       const base = mat.userData?.baseWarm ? 0.78 : 0.0;
       const targetEm = powerLit ? 1.15 : base;
-      mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, targetEm, 4.2, dt);
+      if (Math.abs(mat.emissiveIntensity - targetEm) > 0.004) {
+        mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, targetEm, 4.2, dt);
+      }
     }
 
     // Candle flicker in player's left hand
@@ -1941,7 +1958,7 @@ export class LoadsheddingEngine {
     }
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.12 || this.lastHudPhase !== this.phase) {
+    if (this.hudEmitAccum >= 0.22 || this.lastHudPhase !== this.phase) {
       this.hudEmitAccum = 0;
       this.emitHud(false);
     }
@@ -2085,7 +2102,7 @@ export class LoadsheddingEngine {
       owMissionTitleBn: formatCustomNames(this.activeMission.titleBn, this.openWorldNames),
       owSisterFound: this.owSisterFound,
       playerYaw: this.camYaw,
-      radarMarkers: this.buildRadarMarkers(),
+      radarMarkers: this.mode === 'open_world' ? this.buildRadarMarkers() : [],
     });
   }
 

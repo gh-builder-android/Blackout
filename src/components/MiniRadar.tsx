@@ -18,7 +18,7 @@ export const MiniRadar: React.FC<MiniRadarProps> = ({ playerYaw, markers, maxRan
 
   return (
     <div
-      className="pointer-events-none relative shrink-0 overflow-hidden rounded-full border border-[#f2c16b]/40 bg-[#080d18]/78 backdrop-blur-sm shadow-[0_4px_14px_rgba(0,0,0,0.5)]"
+      className="pointer-events-none relative shrink-0 overflow-hidden rounded-full border border-[#f2c16b]/40 bg-[#080d18]/88 shadow-[0_4px_14px_rgba(0,0,0,0.5)]"
       style={{ width: size, height: size }}
       aria-label="Neighborhood Radar"
     >
