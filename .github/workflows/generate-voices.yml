@@ -1,0 +1,57 @@
+name: Generate Gemini Voices
+
+on:
+  workflow_dispatch:
+    inputs:
+      line_id:
+        description: 'একটা নির্দিষ্ট লাইনের ID দিন (যেমন sis_found) অথবা সবগুলোর জন্য all লিখুন'
+        required: true
+        default: 'all'
+      force_overwrite:
+        description: 'পুরোনো Gemini ফাইল থাকলে আবার তৈরি করবে?'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install @google/genai
+        run: npm install --no-save @google/genai
+
+      - name: Ensure ffmpeg is available for compact MP3 encoding
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Generate emotional Bangla voices with Gemini TTS
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TARGET_LINE_ID: ${{ inputs.line_id }}
+          FORCE_OVERWRITE: ${{ inputs.force_overwrite }}
+        run: node scripts/generate-gemini-voices.mjs
+
+      - name: Commit generated Gemini MP3 files to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/voice/gemini/
+          if git diff --cached --quiet; then
+            echo "No new voice files to commit."
+          else
+            git commit -m "chore(voice): add Gemini TTS voices (${{ inputs.line_id }})"
+            git push
+          fi

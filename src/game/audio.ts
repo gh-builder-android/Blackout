@@ -40,6 +40,7 @@ export class GameAudioEngine {
   private unlocked = false;
   private rainGain: GainNode | null = null;
   private rainActive = false;
+  private dayMode = false;
 
   // Strict single-channel sequential voiceover queue so lines NEVER overlap
   private voiceQueue: QueuedVoice[] = [];
@@ -145,7 +146,7 @@ export class GameAudioEngine {
     } else if (this.isSpeaking) {
       this.ambienceGain.gain.setTargetAtTime(0.22, now, 0.16);
     } else {
-      this.ambienceGain.gain.setTargetAtTime(0.68, now, 0.48);
+      this.ambienceGain.gain.setTargetAtTime(this.dayMode ? 0.56 : 0.68, now, 0.48);
     }
   }
 
@@ -308,6 +309,14 @@ export class GameAudioEngine {
     }
   }
 
+  setDaytimeMode(isDay: boolean): void {
+    this.dayMode = isDay;
+    if (this.cricketBedGain && this.ctx) {
+      this.cricketBedGain.gain.setTargetAtTime(isDay ? 0.0 : 0.3, this.ctx.currentTime, 0.6);
+    }
+    this.updateAmbienceDucking();
+  }
+
   playThunder(): void {
     if (!this.ctx || !this.masterGain || !this.brownNoiseBuffer || this.muted || !this.soundEnabled) return;
     const now = this.ctx.currentTime;
@@ -419,7 +428,7 @@ export class GameAudioEngine {
   private startAmbienceLoops(): void {
     const scheduleCricket = () => {
       if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && this.ctx.state === 'running') {
+      if (!this.paused && !this.dayMode && this.ctx.state === 'running') {
         this.playCricketBurst((Math.random() - 0.5) * 1.5, 3850 + Math.random() * 680, 0.024);
       }
       this.cricketTimer = window.setTimeout(scheduleCricket, 1100 + Math.random() * 1900);
@@ -428,7 +437,7 @@ export class GameAudioEngine {
 
     const scheduleDistantCricket = () => {
       if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && this.ctx.state === 'running') {
+      if (!this.paused && !this.dayMode && this.ctx.state === 'running') {
         this.playCricketBurst((Math.random() - 0.5) * 1.8, 4420 + Math.random() * 520, 0.011);
       }
       this.distantCricketTimer = window.setTimeout(scheduleDistantCricket, 700 + Math.random() * 1300);
@@ -437,7 +446,7 @@ export class GameAudioEngine {
 
     const scheduleDog = () => {
       if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && this.ctx.state === 'running') {
+      if (!this.paused && !this.dayMode && this.ctx.state === 'running') {
         this.playDistantDogBark();
       }
       this.dogTimer = window.setTimeout(scheduleDog, 12000 + Math.random() * 16000);
@@ -456,11 +465,45 @@ export class GameAudioEngine {
     const scheduleDistantCall = () => {
       if (!this.ctx || !this.ambienceGain) return;
       if (!this.paused && this.ctx.state === 'running') {
-        this.playDistantNightBird();
+        if (this.dayMode) {
+          this.playMorningBirdChirp();
+        } else {
+          this.playDistantNightBird();
+        }
       }
-      this.distantAlleyHumTimer = window.setTimeout(scheduleDistantCall, 24000 + Math.random() * 22000);
+      this.distantAlleyHumTimer = window.setTimeout(
+        scheduleDistantCall,
+        this.dayMode ? 5500 + Math.random() * 6500 : 24000 + Math.random() * 22000
+      );
     };
-    this.distantAlleyHumTimer = window.setTimeout(scheduleDistantCall, 18000);
+    this.distantAlleyHumTimer = window.setTimeout(scheduleDistantCall, 7000);
+  }
+
+  private playMorningBirdChirp(): void {
+    if (!this.ctx || !this.ambienceGain) return;
+    const now = this.ctx.currentTime;
+    const pan = this.ctx.createStereoPanner();
+    pan.pan.value = (Math.random() - 0.5) * 1.5;
+    pan.connect(this.ambienceGain);
+
+    const notes = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < notes; i++) {
+      const t = now + i * (0.17 + Math.random() * 0.08);
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      const base = 1850 + Math.random() * 650;
+      osc.frequency.setValueAtTime(base, t);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.32, t + 0.06);
+      osc.frequency.exponentialRampToValueAtTime(base * 0.94, t + 0.13);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.032, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      osc.connect(g);
+      g.connect(pan);
+      osc.start(t);
+      osc.stop(t + 0.16);
+    }
   }
 
   private playCricketBurst(panValue: number, freq: number, volume: number): void {

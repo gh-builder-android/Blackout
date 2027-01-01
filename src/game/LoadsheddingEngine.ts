@@ -3,25 +3,23 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudioEngine, SubtitlePayload } from './audio';
 import { SISTER_CALL_IDS } from './dialogue';
 import { LEVEL_CONFIGS, ParsedLevel, parseLevel, WorldPoint } from './levels';
-import {
-  buildOpenWorldLevel,
-  formatCustomNames,
-  loadOpenWorldNames,
-  OPEN_WORLD_MISSIONS,
-  OpenWorldMissionDef,
-  OpenWorldNames,
-  saveOpenWorldNames,
-} from './openWorld';
+import { getMissionConfig, MissionConfig, MissionTimeOfDay, OPEN_WORLD_MISSIONS } from './missions';
 import {
   buildAlleyDog,
   buildBananaTree,
+  buildBazarStall,
   buildCandlePickup,
+  buildMangoTree,
+  buildMissionMarker,
   buildNpc,
+  buildParkBench,
   buildPlayer,
   buildPlayerCandle,
+  buildPond,
   buildRickshaw,
   buildShrub,
   buildSister,
+  buildStreetLamp,
   buildTaskItem,
   buildTeaStall,
   buildTinHouse,
@@ -45,17 +43,9 @@ import {
 } from './progress';
 import { createNeighborhoodTextures, NeighborhoodTextures } from './textures';
 
-export type GamePhase = 'title' | 'level_select' | 'open_world_setup' | 'playing' | 'paused' | 'victory' | 'gameover';
-export type GameMode = 'story' | 'open_world';
+export type GamePhase = 'title' | 'level_select' | 'playing' | 'paused' | 'victory' | 'gameover';
 export type GameOverReason = 'battery' | 'timeout' | null;
 export type CameraMode = 'third' | 'first' | 'top';
-
-export interface RadarMarker {
-  id: string;
-  kind: 'tea' | 'item' | 'npc' | 'sister' | 'dog';
-  dx: number;
-  dz: number;
-}
 
 export const CAMERA_LABELS_BN: Record<CameraMode, string> = {
   third: 'পেছন থেকে',
@@ -64,19 +54,34 @@ export const CAMERA_LABELS_BN: Record<CameraMode, string> = {
 };
 
 export interface NearbyAction {
-  kind: 'tea_charge' | 'tea_talk' | 'tea_give_items' | 'pickup_item' | 'pickup_candle' | 'npc_talk';
+  kind:
+    | 'tea_charge'
+    | 'tea_talk'
+    | 'tea_give_items'
+    | 'pickup_item'
+    | 'pickup_candle'
+    | 'npc_talk'
+    | 'mission_objective';
   label: string; // English button label
   itemId?: string;
   npcId?: string;
+  objectiveId?: string;
 }
 
 export interface HudSnapshot {
   phase: GamePhase;
-  mode: GameMode;
+  mode: 'levels' | 'mission';
   levelId: number;
   levelTitleBn: string;
   taskTitleBn: string;
   riddleBn: string;
+  missionId: number | null;
+  missionTitleBn: string;
+  missionTimeOfDay: MissionTimeOfDay;
+  missionObjectivesTotal: number;
+  missionObjectivesDone: number;
+  missionCurrentGoalBn: string;
+  hasBattery: boolean;
   cameraMode: CameraMode;
   battery: number;
   torchOn: boolean;
@@ -102,11 +107,6 @@ export interface HudSnapshot {
   settings: GameSettings;
   unlockedNextLevel: boolean;
   earnedStars: number;
-  openWorldNames: OpenWorldNames;
-  owMissionTitleBn: string;
-  owSisterFound: boolean;
-  playerYaw: number;
-  radarMarkers: RadarMarker[];
 }
 
 const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
@@ -117,8 +117,8 @@ const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
 };
 
 const PLAYER_RADIUS = 0.46;
-const WALK_SPEED = 3.5;
-const RUN_SPEED = 6.9;
+const WALK_SPEED = 4.55;
+const RUN_SPEED = 7.15;
 const SISTER_FIND_DIST = 2.55;
 const INTERACT_DIST = 3.7;
 const CAMERA_WALL_MARGIN = 0.36;
@@ -128,8 +128,6 @@ const _camPos = new THREE.Vector3();
 const _lookAtPos = new THREE.Vector3();
 const _torchWorldPos = new THREE.Vector3();
 const _torchTargetPos = new THREE.Vector3();
-const _bgColorNight = new THREE.Color(0x091020);
-const _bgColorPower = new THREE.Color(0x202b3d);
 
 function detectSoftwareWebGl(): boolean {
   try {
@@ -161,17 +159,16 @@ export class LoadsheddingEngine {
 
   // Game & progression state
   private phase: GamePhase = 'title';
-  private mode: GameMode = 'story';
+  private mode: 'levels' | 'mission' = 'levels';
+  private activeMission: MissionConfig | null = null;
+  private completedObjectiveIds = new Set<string>();
+  private missionMarkers = new Map<string, THREE.Group>();
   private levelId = 1;
-  private openWorldNames: OpenWorldNames = loadOpenWorldNames();
-  private activeMission: OpenWorldMissionDef = OPEN_WORLD_MISSIONS[0];
-  private owSisterFound = false;
   private level: ParsedLevel;
   private progress: SavedProgress;
   private settings: GameSettings;
   private lastSisterIndex: Record<number, number> = {};
   private cameraMode: CameraMode = 'third';
-  private baseFov = 62;
   private battery = 18;
   private torchOn = true;
   private running = false;
@@ -207,6 +204,10 @@ export class LoadsheddingEngine {
   // Lighting & scene references
   private hemiLight!: THREE.HemisphereLight;
   private moonLight!: THREE.DirectionalLight;
+  private moonDisc!: THREE.Mesh;
+  private moonHalo!: THREE.Sprite;
+  private sunDisc!: THREE.Mesh;
+  private sunHalo!: THREE.Sprite;
   private playerRig!: CharacterRig;
   private playerCandleRig!: PlayerCandleRig;
   private sisterRig!: SisterRig;
@@ -215,6 +216,8 @@ export class LoadsheddingEngine {
   private candleObjects = new Map<string, THREE.Group>();
   private npcRigs: Array<{ rig: NpcRig; id: string; lineId: string; x: number; z: number; labelBn: string }> = [];
   private houseWindowMats: THREE.MeshStandardMaterial[] = [];
+  private streetLamps: Array<{ bulbMat: THREE.MeshBasicMaterial; light: THREE.PointLight }> = [];
+  private boxColliders: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
   private dogStates: Array<{
     rig: DogRig;
     x: number;
@@ -251,6 +254,12 @@ export class LoadsheddingEngine {
   private turnRate = 0;
   private walkCycle = 0;
   private stepAccum = 0;
+  // Sister Mitu companion follow state (active in Open-World Missions 1-3)
+  private sisterX = 0;
+  private sisterZ = 0;
+  private sisterYaw = 0;
+  private sisterSpeed = 0;
+  private sisterWalkCycle = 0;
   private sisterCallTimer = 4.5;
   private sisterCallIndex = 0;
   private titleOrbitAngle = 0.35;
@@ -285,9 +294,15 @@ export class LoadsheddingEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
-    this.renderer.setPixelRatio(this.computeTargetPixelRatio());
+    const targetPr =
+      this.isSoftwareGl || this.settings.quality === 'low'
+        ? 1
+        : this.settings.quality === 'medium'
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(targetPr);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.quality !== 'low';
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -304,9 +319,7 @@ export class LoadsheddingEngine {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    const aspect = width / height;
-    this.baseFov = this.computeBaseFov(aspect);
-    this.camera = new THREE.PerspectiveCamera(this.baseFov, aspect, 0.12, 160);
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.12, 160);
     this.renderer.setSize(width, height, false);
 
     // Richer cool moonlight + warm/cool hemisphere fill so alleys read clearly without washing out darkness
@@ -316,9 +329,8 @@ export class LoadsheddingEngine {
     this.moonLight = new THREE.DirectionalLight(0xb2cef5, 0.78);
     this.moonLight.position.set(22, 34, -22);
     if (!this.isSoftwareGl) {
-      const moonSize = this.settings.quality === 'high' ? 1024 : 512;
-      this.moonLight.castShadow = this.settings.quality === 'high';
-      this.moonLight.shadow.mapSize.set(moonSize, moonSize);
+      this.moonLight.castShadow = this.settings.quality !== 'low';
+      this.moonLight.shadow.mapSize.set(1024, 1024);
       this.moonLight.shadow.camera.near = 2;
       this.moonLight.shadow.camera.far = 110;
       const d = 38;
@@ -328,21 +340,21 @@ export class LoadsheddingEngine {
       this.moonLight.shadow.camera.bottom = -d;
       this.moonLight.shadow.bias = -0.0005;
       this.moonLight.shadow.normalBias = 0.025;
-      this.moonLight.shadow.radius = 2.5;
+      this.moonLight.shadow.radius = 3;
     }
     this.scene.add(this.moonLight);
 
     // Visible atmospheric full moon disc & soft glow halo in night sky
     this.textures = createNeighborhoodTextures(this.renderer.capabilities.getMaxAnisotropy());
-    const moonDisc = new THREE.Mesh(
+    this.moonDisc = new THREE.Mesh(
       new THREE.CircleGeometry(2.6, 24),
       new THREE.MeshBasicMaterial({ color: 0xe6effc, fog: false })
     );
-    moonDisc.position.set(36, 44, -52);
-    moonDisc.lookAt(0, 0, 0);
-    this.scene.add(moonDisc);
+    this.moonDisc.position.set(36, 44, -52);
+    this.moonDisc.lookAt(0, 0, 0);
+    this.scene.add(this.moonDisc);
 
-    const moonHalo = new THREE.Sprite(
+    this.moonHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.textures.radialGlow,
         color: 0xaac8f2,
@@ -353,9 +365,35 @@ export class LoadsheddingEngine {
         fog: false,
       })
     );
-    moonHalo.scale.set(18, 18, 1);
-    moonHalo.position.set(35, 43, -50);
-    this.scene.add(moonHalo);
+    this.moonHalo.scale.set(18, 18, 1);
+    this.moonHalo.position.set(35, 43, -50);
+    this.scene.add(this.moonHalo);
+
+    // Warm morning sun disc & halo (visible in Daytime Mission 3 & Dusk Mission 2)
+    this.sunDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(3.8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfff0b8, fog: false })
+    );
+    this.sunDisc.position.set(34, 42, -52);
+    this.sunDisc.lookAt(0, 0, 0);
+    this.sunDisc.visible = false;
+    this.scene.add(this.sunDisc);
+
+    this.sunHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.textures.radialGlow,
+        color: 0xffd580,
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    this.sunHalo.scale.set(28, 28, 1);
+    this.sunHalo.position.set(33, 41, -50);
+    this.sunHalo.visible = false;
+    this.scene.add(this.sunHalo);
 
     this.scene.add(this.worldGroup);
 
@@ -374,7 +412,6 @@ export class LoadsheddingEngine {
     this.handleKeyUpBound = this.handleKeyUp.bind(this);
     this.handleBlurBound = () => this.keys.clear();
     window.addEventListener('resize', this.handleResizeBound);
-    window.addEventListener('orientationchange', this.handleResizeBound);
     window.addEventListener('keydown', this.handleKeyDownBound);
     window.addEventListener('keyup', this.handleKeyUpBound);
     window.addEventListener('blur', this.handleBlurBound);
@@ -385,20 +422,13 @@ export class LoadsheddingEngine {
   }
 
   private clearWorldGroup(): void {
-    this.worldGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.LineSegments) {
-        obj.geometry?.dispose();
-        const mat = obj.material;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else mat?.dispose();
-      } else if (obj instanceof THREE.Sprite) {
-        obj.material?.dispose();
-      }
-    });
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
     this.colliders = [];
+    this.boxColliders = [];
+    this.missionMarkers.clear();
+    this.streetLamps = [];
     this.itemObjects.clear();
     this.candleObjects.clear();
     this.npcRigs = [];
@@ -406,6 +436,61 @@ export class LoadsheddingEngine {
     this.houseWindowMats = [];
     this.rainLines = null;
     this.rainPositions = null;
+  }
+
+  private applyAtmosphere(timeOfDay: MissionTimeOfDay): void {
+    const isDay = timeOfDay === 'day';
+    const isDusk = timeOfDay === 'dusk';
+
+    this.moonDisc.visible = !isDay;
+    this.moonHalo.visible = !isDay;
+    this.sunDisc.visible = isDay || isDusk;
+    this.sunHalo.visible = isDay || isDusk;
+
+    if (isDay) {
+      this.scene.background = new THREE.Color(0x8bc6ec);
+      this.scene.fog = new THREE.FogExp2(0xbfe0f5, 0.011);
+      this.hemiLight.color.setHex(0xdff3ff);
+      this.hemiLight.groundColor.setHex(0x6d8450);
+      this.hemiLight.intensity = 1.45;
+      this.moonLight.color.setHex(0xfff4d6);
+      this.moonLight.intensity = 1.85;
+      this.moonLight.position.set(28, 42, -26);
+      this.sunDisc.position.set(34, 42, -52);
+      this.sunHalo.position.set(33, 41, -50);
+      (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(0xfff4c2);
+      this.sunHalo.material.color.setHex(0xffdf8e);
+      this.sunHalo.material.opacity = 0.56;
+      this.renderer.toneMappingExposure = 1.08;
+      this.scene.environmentIntensity = 0.46;
+    } else if (isDusk) {
+      this.scene.background = new THREE.Color(0x3a2e47);
+      this.scene.fog = new THREE.FogExp2(0x4a3852, 0.018);
+      this.hemiLight.color.setHex(0xc48b84);
+      this.hemiLight.groundColor.setHex(0x282130);
+      this.hemiLight.intensity = 0.92;
+      this.moonLight.color.setHex(0xffc38c);
+      this.moonLight.intensity = 1.05;
+      this.moonLight.position.set(-28, 18, -32);
+      this.sunDisc.position.set(-34, 14, -52);
+      this.sunHalo.position.set(-33, 14, -50);
+      (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(0xffa45b);
+      this.sunHalo.material.color.setHex(0xff7e47);
+      this.sunHalo.material.opacity = 0.62;
+      this.renderer.toneMappingExposure = 1.15;
+      this.scene.environmentIntensity = 0.3;
+    } else {
+      this.scene.background = new THREE.Color(0x091020);
+      this.scene.fog = new THREE.FogExp2(0x091020, this.mode === 'mission' ? 0.024 : 0.036);
+      this.hemiLight.color.setHex(0x4a6fa8);
+      this.hemiLight.groundColor.setHex(0x191d28);
+      this.hemiLight.intensity = 0.66;
+      this.moonLight.color.setHex(0xb2cef5);
+      this.moonLight.intensity = 0.78;
+      this.moonLight.position.set(22, 34, -22);
+      this.renderer.toneMappingExposure = 1.18;
+      this.scene.environmentIntensity = 0.22;
+    }
   }
 
   private rebuildWorld(level: ParsedLevel): void {
@@ -600,11 +685,14 @@ export class LoadsheddingEngine {
 
     // Little Sister (ছোট বোন - মিতু)
     this.sisterRig = buildSister(this.textures);
-    this.sisterRig.root.position.set(level.chosenSister.x, 0, level.chosenSister.z);
-    this.sisterRig.root.rotation.y = Math.atan2(
+    this.sisterX = level.chosenSister.x;
+    this.sisterZ = level.chosenSister.z;
+    this.sisterYaw = Math.atan2(
       level.spawn.x - level.chosenSister.x,
       level.spawn.z - level.chosenSister.z
     );
+    this.sisterRig.root.position.set(this.sisterX, 0, this.sisterZ);
+    this.sisterRig.root.rotation.y = this.sisterYaw;
     this.worldGroup.add(this.sisterRig.root);
 
     // Articulated Player (ভাই) + handheld candle flame in left hand
@@ -629,13 +717,12 @@ export class LoadsheddingEngine {
     this.torchLight = new THREE.SpotLight(0xfff1d2, 52, 26, 0.5, 0.85, 1.3);
     this.torchLight.castShadow = !this.isSoftwareGl && this.settings.quality !== 'low';
     if (!this.isSoftwareGl) {
-      const torchSize = this.settings.quality === 'high' ? 1024 : 512;
-      this.torchLight.shadow.mapSize.set(torchSize, torchSize);
+      this.torchLight.shadow.mapSize.set(1024, 1024);
       this.torchLight.shadow.camera.near = 0.3;
       this.torchLight.shadow.camera.far = 28;
       this.torchLight.shadow.bias = -0.0005;
       this.torchLight.shadow.normalBias = 0.025;
-      this.torchLight.shadow.radius = 3;
+      this.torchLight.shadow.radius = 4;
     }
     this.torchLight.target = this.torchTarget;
     this.worldGroup.add(this.torchLight);
@@ -718,6 +805,295 @@ export class LoadsheddingEngine {
     this.updateTorchTransform();
   }
 
+  private rebuildMissionWorld(mission: MissionConfig): void {
+    this.clearWorldGroup();
+    const isDay = mission.timeOfDay === 'day';
+    const isDusk = mission.timeOfDay === 'dusk';
+
+    // Spacious courtyard ground (warm grassy dirt by day, damp evening cobble at dusk/night)
+    const groundMat = isDay
+      ? new THREE.MeshStandardMaterial({ color: 0x7b9952, roughness: 0.94, metalness: 0.01 })
+      : new THREE.MeshStandardMaterial({
+          map: this.textures.groundColor,
+          roughnessMap: this.textures.groundRoughness,
+          bumpMap: this.textures.groundBump,
+          bumpScale: 0.035,
+          roughness: 0.88,
+          metalness: 0.08,
+        });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(92, 92), groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.worldGroup.add(ground);
+
+    // Subtle dirt/brick courtyard paths linking home, tea stall, bazar, and pond
+    const pathMat = new THREE.MeshStandardMaterial({
+      color: isDay ? 0xc2aa82 : 0x453e38,
+      roughness: 0.92,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const addPath = (x: number, z: number, w: number, d: number, rotY = 0) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), pathMat);
+      m.rotation.x = -Math.PI / 2;
+      m.rotation.z = rotY;
+      m.position.set(x, 0.018, z);
+      m.receiveShadow = true;
+      this.worldGroup.add(m);
+    };
+    addPath(0, -6.2, 26, 3.0); // Home <-> Tea Stall <-> Rickshaw
+    addPath(0, 1.5, 3.4, 24); // North <-> South avenue
+    addPath(6, 3.6, 14, 2.8); // Center <-> Bazar
+    addPath(-3.2, 5.5, 5.2, 2.8); // Path to Pond Ghat
+
+    // Tin-roof Bangladeshi houses framing the neighborhood courtyard
+    mission.houses.forEach((h, idx) => {
+      const house = buildTinHouse(h.w, h.d, this.textures, idx, !isDay && h.warm);
+      house.position.set(h.x, 0, h.z);
+      house.rotation.y = h.rotY;
+      house.traverse((ch) => {
+        if (ch instanceof THREE.Mesh && ch.material instanceof THREE.MeshStandardMaterial) {
+          if (ch.material.userData?.isHouseWindow) {
+            this.houseWindowMats.push(ch.material);
+          }
+        }
+      });
+      this.worldGroup.add(house);
+      const rotated = Math.abs(Math.sin(h.rotY)) > 0.5;
+      const hw = (rotated ? h.d : h.w) * 0.5;
+      const hd = (rotated ? h.w : h.d) * 0.5;
+      this.boxColliders.push({
+        minX: h.x - hw,
+        maxX: h.x + hw,
+        minZ: h.z - hd,
+        maxZ: h.z + hd,
+      });
+    });
+
+    // Natural Mango & Banana trees
+    mission.trees.forEach((t, idx) => {
+      const tree = t.kind === 'mango' ? buildMangoTree(t.scale) : buildBananaTree(t.scale);
+      tree.position.set(t.x, 0, t.z);
+      tree.rotation.y = idx * 1.1;
+      this.worldGroup.add(tree);
+      if (t.kind === 'mango') {
+        this.colliders.push({ x: t.x, z: t.z, r: 0.42 * t.scale });
+      }
+    });
+
+    // Lush shrubs accenting courtyard corners
+    const shrubCoords: Array<[number, number, number]> = [
+      [-12.8, -6.2, 0.9],
+      [-5.2, -10.8, 0.85],
+      [6.4, -10.2, 0.95],
+      [14.8, 4.8, 0.8],
+      [-11.8, 12.6, 0.95],
+      [4.8, 13.8, 0.85],
+    ];
+    for (const [sx, sz, sc] of shrubCoords) {
+      const sh = buildShrub(sc);
+      sh.position.set(sx, 0, sz);
+      this.worldGroup.add(sh);
+    }
+
+    // Arched neighborhood streetlamps
+    for (const lp of mission.lamps) {
+      const lamp = buildStreetLamp(!isDay);
+      lamp.root.position.set(lp.x, 0, lp.z);
+      this.worldGroup.add(lamp.root);
+      this.streetLamps.push({ bulbMat: lamp.bulbMat, light: lamp.light });
+      this.colliders.push({ x: lp.x, z: lp.z, r: 0.24 });
+    }
+
+    // Wooden park benches
+    for (const b of mission.benches) {
+      const bench = buildParkBench(this.textures);
+      bench.position.set(b.x, 0, b.z);
+      bench.rotation.y = b.rotY;
+      this.worldGroup.add(bench);
+      this.colliders.push({ x: b.x, z: b.z, r: 0.65 });
+    }
+
+    // Tea Stall with bright banner & lantern
+    this.teaStallRig = buildTeaStall(this.textures, !isDay);
+    this.teaStallRig.root.position.set(mission.teaStallPos.x, 0, mission.teaStallPos.z - 0.8);
+    this.worldGroup.add(this.teaStallRig.root);
+    this.boxColliders.push({
+      minX: mission.teaStallPos.x - 1.9,
+      maxX: mission.teaStallPos.x + 1.9,
+      minZ: mission.teaStallPos.z - 2.3,
+      maxZ: mission.teaStallPos.z - 0.1,
+    });
+
+    // Colorful Fruit & Grocery Bazar Stall
+    const bazar = buildBazarStall(this.textures);
+    bazar.position.set(mission.bazarPos.x, 0, mission.bazarPos.z);
+    this.worldGroup.add(bazar);
+    this.boxColliders.push({
+      minX: mission.bazarPos.x - 1.65,
+      maxX: mission.bazarPos.x + 1.65,
+      minZ: mission.bazarPos.z - 0.9,
+      maxZ: mission.bazarPos.z + 0.9,
+    });
+
+    // Peaceful Pond with brick ghat & shapla lotuses
+    const pond = buildPond(isDay);
+    pond.position.set(mission.pondPos.x, 0, mission.pondPos.z);
+    this.worldGroup.add(pond);
+    this.colliders.push({ x: mission.pondPos.x, z: mission.pondPos.z, r: 3.75 });
+
+    // Parked Rickshaws
+    mission.rickshaws.forEach((rp) => {
+      const rick = buildRickshaw(this.textures);
+      rick.position.set(rp.x, 0, rp.z);
+      rick.rotation.y = rp.rotY;
+      this.worldGroup.add(rick);
+      this.colliders.push({ x: rp.x, z: rp.z, r: 0.72 });
+    });
+
+    // Mission NPCs (Mother, Old Man, Rickshaw Puller)
+    for (const nDef of mission.npcs) {
+      const npc = buildNpc(nDef.kind, this.textures, !isDay);
+      npc.root.position.set(nDef.x, 0, nDef.z);
+      npc.root.rotation.y = Math.atan2(mission.spawn.x - nDef.x, mission.spawn.z - nDef.z);
+      this.worldGroup.add(npc.root);
+      this.colliders.push({ x: nDef.x, z: nDef.z, r: 0.44 });
+      this.npcRigs.push({
+        rig: npc,
+        id: nDef.id,
+        lineId: nDef.lineId,
+        x: nDef.x,
+        z: nDef.z,
+        labelBn: nDef.labelBn,
+      });
+    }
+
+    // Optional patrolling alley dog (Mission 1)
+    for (const dDef of mission.dogs) {
+      const dog = buildAlleyDog(this.textures);
+      dog.root.position.set(dDef.homeX, 0, dDef.homeZ);
+      this.worldGroup.add(dog.root);
+      this.dogStates.push({
+        rig: dog,
+        x: dDef.homeX,
+        z: dDef.homeZ,
+        yaw: 0,
+        homeX: dDef.homeX,
+        homeZ: dDef.homeZ,
+        patrolX: dDef.patrolX,
+        patrolZ: dDef.patrolZ,
+        toPatrol: true,
+        sleeping: dDef.sleeping,
+        chasing: false,
+        hitCooldown: 0,
+        barkCooldown: 0,
+        gaitPhase: 0,
+      });
+    }
+
+    // Mission objective beacon markers
+    for (const obj of mission.objectives) {
+      const marker = buildMissionMarker(obj.markerColor, this.textures);
+      marker.position.set(obj.x, 0, obj.z);
+      marker.visible = !obj.requiresAllPrevious;
+      this.worldGroup.add(marker);
+      this.missionMarkers.set(obj.id, marker);
+    }
+
+    // Player (Brother)
+    this.playerRig = buildPlayer(this.textures);
+    this.playerCandleRig = buildPlayerCandle(this.textures);
+    this.playerCandleRig.group.position.set(0, -0.28, -0.08);
+    this.playerRig.leftElbow.add(this.playerCandleRig.group);
+    this.playerX = mission.spawn.x;
+    this.playerZ = mission.spawn.z;
+    this.playerYaw = Math.PI; // looking gently toward central courtyard (+Z)
+    this.camYaw = Math.PI;
+    this.camPitch = 0.28;
+    this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
+    this.playerRig.root.rotation.y = this.playerYaw;
+    this.worldGroup.add(this.playerRig.root);
+    this.applyCameraModeVisibility();
+
+    // Little Sister Mitu companion spawned right beside/behind Brother
+    this.sisterRig = buildSister(this.textures);
+    this.sisterX = this.playerX - 1.25;
+    this.sisterZ = this.playerZ - 1.0;
+    this.sisterYaw = 0; // local +Z forward toward courtyard
+    this.sisterSpeed = 0;
+    this.sisterWalkCycle = 0;
+    this.sisterRig.root.position.set(this.sisterX, 0, this.sisterZ);
+    this.sisterRig.root.rotation.y = this.sisterYaw;
+    this.worldGroup.add(this.sisterRig.root);
+
+    // Torch setup (kept hidden/off in Daytime Mission 3)
+    this.torchTarget = new THREE.Object3D();
+    this.worldGroup.add(this.torchTarget);
+    this.torchLight = new THREE.SpotLight(0xfff1d2, isDay ? 0 : 52, 26, 0.5, 0.85, 1.3);
+    this.torchLight.castShadow = !isDay && !this.isSoftwareGl && this.settings.quality !== 'low';
+    if (!this.isSoftwareGl) {
+      this.torchLight.shadow.mapSize.set(1024, 1024);
+      this.torchLight.shadow.camera.near = 0.3;
+      this.torchLight.shadow.camera.far = 28;
+      this.torchLight.shadow.bias = -0.0005;
+      this.torchLight.shadow.normalBias = 0.025;
+      this.torchLight.shadow.radius = 4;
+    }
+    this.torchLight.target = this.torchTarget;
+    this.worldGroup.add(this.torchLight);
+
+    const coneGeo = new THREE.ConeGeometry(2.9, 8.8, 22, 1, true);
+    coneGeo.translate(0, -4.4, 0);
+    coneGeo.rotateX(-Math.PI / 2);
+    const coneMat = new THREE.MeshBasicMaterial({
+      map: this.textures.torchBeam,
+      color: 0xffefc9,
+      transparent: true,
+      opacity: isDusk ? 0.1 : 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.torchCone = new THREE.Mesh(coneGeo, coneMat);
+    this.worldGroup.add(this.torchCone);
+
+    // Ambient floating fireflies (night/dusk) or golden sunlit pollen/butterflies (day)
+    const ffCount = 60;
+    const ffPos = new Float32Array(ffCount * 3);
+    this.fireflyBasePos = new Float32Array(ffCount * 3);
+    this.fireflyPhases = new Float32Array(ffCount);
+    for (let i = 0; i < ffCount; i++) {
+      const fx = (Math.random() - 0.5) * 38;
+      const fy = 0.7 + Math.random() * 2.8;
+      const fz = (Math.random() - 0.5) * 38;
+      ffPos[i * 3] = fx;
+      ffPos[i * 3 + 1] = fy;
+      ffPos[i * 3 + 2] = fz;
+      this.fireflyBasePos[i * 3] = fx;
+      this.fireflyBasePos[i * 3 + 1] = fy;
+      this.fireflyBasePos[i * 3 + 2] = fz;
+      this.fireflyPhases[i] = Math.random() * Math.PI * 2;
+    }
+    const ffGeo = new THREE.BufferGeometry();
+    ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+    const ffMat = new THREE.PointsMaterial({
+      map: this.textures.radialGlow,
+      color: isDay ? 0xfff6b8 : 0xdff57a,
+      size: isDay ? 0.28 : 0.34,
+      transparent: true,
+      opacity: isDay ? 0.55 : 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.fireflies = new THREE.Points(ffGeo, ffMat);
+    this.fireflies.visible = this.settings.quality !== 'low';
+    this.worldGroup.add(this.fireflies);
+
+    this.applyAtmosphere(mission.timeOfDay);
+    this.updateTorchTransform();
+  }
+
   private applyCameraModeVisibility(): void {
     if (!this.playerRig) return;
     // Hide own body/head mesh cleanly during first-person POV so nothing blocks the eyes
@@ -729,9 +1105,12 @@ export class LoadsheddingEngine {
   openLevelSelect(): void {
     this.audio.unlock();
     this.audio.setRainActive(false);
+    this.audio.setDaytimeMode(false);
+    this.mode = 'levels';
+    this.activeMission = null;
+    this.applyAtmosphere('night');
     this.progress = loadProgress();
     this.phase = 'level_select';
-    this.audio.setLevel(Math.min(this.progress.unlockedLevel, LEVEL_CONFIGS.length));
     if (!this.openingStoryPlayed) {
       this.openingStoryPlayed = true;
       this.audio.playDialogue('story_opening', (s) => this.setSubtitle(s), { interrupt: true });
@@ -743,18 +1122,20 @@ export class LoadsheddingEngine {
     const safeId = Math.max(1, Math.min(LEVEL_CONFIGS.length, levelId));
     if (safeId > this.progress.unlockedLevel) return;
 
-    this.mode = 'story';
-    this.owSisterFound = false;
     this.audio.unlock();
     this.audio.setPaused(false);
     this.audio.stopAllVoices();
+    this.audio.setDaytimeMode(false);
+    this.mode = 'levels';
+    this.activeMission = null;
+    this.completedObjectiveIds.clear();
     this.levelId = safeId;
-    this.audio.setLevel(safeId);
 
     const parsed = parseLevel(safeId, this.lastSisterIndex[safeId] ?? -1);
     this.level = parsed.level;
     this.lastSisterIndex[safeId] = parsed.sisterIndex;
     this.rebuildWorld(this.level);
+    this.applyAtmosphere('night');
 
     this.battery = this.level.config.initialBattery;
     this.torchOn = true;
@@ -802,46 +1183,31 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
-  openOpenWorldSetup(): void {
-    this.audio.unlock();
-    this.audio.setRainActive(false);
-    this.audio.stopAllVoices();
-    this.openWorldNames = loadOpenWorldNames();
-    this.phase = 'open_world_setup';
-    this.keys.clear();
-    this.joystickX = 0;
-    this.joystickY = 0;
-    this.emitHud(true);
-  }
-
-  startOpenWorld(customBro: string, customSis: string, missionId?: string): void {
-    this.openWorldNames = saveOpenWorldNames({ brother: customBro, sister: customSis });
-    const foundMission = OPEN_WORLD_MISSIONS.find((m) => m.id === missionId);
-    this.activeMission = foundMission ?? OPEN_WORLD_MISSIONS[0];
-    this.mode = 'open_world';
-    this.owSisterFound = false;
+  startMission(missionId: number): void {
+    const mission = getMissionConfig(missionId);
     this.audio.unlock();
     this.audio.setPaused(false);
     this.audio.stopAllVoices();
-    this.levelId = 1;
-    this.audio.setLevel(1);
+    this.audio.setRainActive(false);
+    this.audio.setDaytimeMode(mission.timeOfDay === 'day');
 
-    this.level = buildOpenWorldLevel(this.activeMission, this.openWorldNames);
-    this.rebuildWorld(this.level);
+    this.mode = 'mission';
+    this.activeMission = mission;
+    this.completedObjectiveIds.clear();
+    this.rebuildMissionWorld(mission);
 
-    this.battery = this.level.config.initialBattery;
-    this.torchOn = true;
+    this.battery = mission.hasBattery ? 100 : 100;
+    this.torchOn = mission.hasBattery && mission.timeOfDay === 'night';
     this.running = false;
-    this.candlesCount = 1;
+    this.candlesCount = 0;
     this.candleActive = false;
     this.candleSecondsLeft = 0;
-    this.powerComebackTriggered = false;
+    this.powerComebackTriggered = true;
     this.powerComebackTimer = 0;
-    this.powerComebackTriggerAt = 40 + Math.random() * 25;
     this.lightningFlash = 0;
     this.dogWarned = false;
     this.dogChasingAny = false;
-    this.earnedStars = 0;
+    this.earnedStars = 3;
     this.reunionTime = 0;
     this.timeRemaining = null;
     this.elapsedSeconds = 0;
@@ -855,35 +1221,28 @@ export class LoadsheddingEngine {
     this.warn3Played = false;
     this.unlockedNextLevel = false;
     this.gameOverReason = null;
-    this.sisterCallTimer = 11.0;
-    this.sisterCallIndex = 0;
     this.currentSpeed = 0;
     this.turnRate = 0;
     this.phase = 'playing';
     this.keys.clear();
     this.joystickX = 0;
     this.joystickY = 0;
-    this.audio.setRainActive(false);
     this.applyCameraModeVisibility();
     this.updateTorchTransform();
 
-    this.audio.playDialogue(this.activeMission.introLineId, (s) => this.setSubtitle(s), { interrupt: true });
-    this.emitHud(true);
-  }
-
-  continueFreeRoam(): void {
-    if (this.mode !== 'open_world') return;
-    this.phase = 'playing';
-    this.audio.setPaused(false);
-    this.keys.clear();
-    this.joystickX = 0;
-    this.joystickY = 0;
+    mission.introLines.forEach((lid, idx) => {
+      this.audio.playDialogue(lid, (s) => this.setSubtitle(s), idx === 0 ? { interrupt: true } : undefined);
+    });
     this.emitHud(true);
   }
 
   nextLevel(): void {
-    if (this.mode === 'open_world') {
-      this.continueFreeRoam();
+    if (this.mode === 'mission' && this.activeMission) {
+      if (this.activeMission.id < OPEN_WORLD_MISSIONS.length) {
+        this.startMission(this.activeMission.id + 1);
+      } else {
+        this.openLevelSelect();
+      }
       return;
     }
     if (this.levelId < LEVEL_CONFIGS.length) {
@@ -894,8 +1253,8 @@ export class LoadsheddingEngine {
   }
 
   restartLevel(): void {
-    if (this.mode === 'open_world') {
-      this.startOpenWorld(this.openWorldNames.brother, this.openWorldNames.sister, this.activeMission.id);
+    if (this.mode === 'mission' && this.activeMission) {
+      this.startMission(this.activeMission.id);
       return;
     }
     this.startLevel(this.levelId);
@@ -933,6 +1292,7 @@ export class LoadsheddingEngine {
 
   toggleTorch(): void {
     if (this.phase !== 'playing') return;
+    if (this.mode === 'mission' && this.activeMission && !this.activeMission.hasBattery) return;
     if (this.battery <= 0) {
       this.torchOn = false;
       return;
@@ -982,40 +1342,22 @@ export class LoadsheddingEngine {
     }
   }
 
-  private computeTargetPixelRatio(): number {
-    if (this.isSoftwareGl || this.settings.quality === 'low') return 1;
-    const dpr = window.devicePixelRatio || 1;
-    return this.settings.quality === 'medium' ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5);
-  }
-
   updateSettings(partial: Partial<GameSettings>): void {
     this.settings = { ...this.settings, ...partial };
     saveSettings(this.settings);
     this.audio.applySettings(this.settings.soundEnabled, this.settings.soundVolume, this.settings.voiceEnabled);
 
-    this.renderer.setPixelRatio(this.computeTargetPixelRatio());
+    const targetPr =
+      this.isSoftwareGl || this.settings.quality === 'low'
+        ? 1
+        : this.settings.quality === 'medium'
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(targetPr);
     const shadows = !this.isSoftwareGl && this.settings.quality !== 'low';
-    const highShadows = !this.isSoftwareGl && this.settings.quality === 'high';
     this.renderer.shadowMap.enabled = shadows;
-    this.renderer.shadowMap.needsUpdate = true;
-    if (this.moonLight) {
-      this.moonLight.castShadow = highShadows;
-      const ms = highShadows ? 1024 : 512;
-      if (this.moonLight.shadow.mapSize.x !== ms) {
-        this.moonLight.shadow.mapSize.set(ms, ms);
-        this.moonLight.shadow.map?.dispose();
-        this.moonLight.shadow.map = null;
-      }
-    }
-    if (this.torchLight) {
-      this.torchLight.castShadow = shadows;
-      const ts = highShadows ? 1024 : 512;
-      if (this.torchLight.shadow.mapSize.x !== ts) {
-        this.torchLight.shadow.mapSize.set(ts, ts);
-        this.torchLight.shadow.map?.dispose();
-        this.torchLight.shadow.map = null;
-      }
-    }
+    if (this.moonLight) this.moonLight.castShadow = shadows;
+    if (this.torchLight) this.torchLight.castShadow = shadows;
     if (this.fireflies) this.fireflies.visible = this.settings.quality !== 'low';
     this.handleResize();
     this.emitHud(true);
@@ -1046,6 +1388,38 @@ export class LoadsheddingEngine {
     const action = this.computeNearbyAction();
     if (!action) return;
 
+    if (action.kind === 'mission_objective' && action.objectiveId && this.activeMission) {
+      const obj = this.activeMission.objectives.find((o) => o.id === action.objectiveId);
+      if (!obj || this.completedObjectiveIds.has(obj.id)) return;
+      this.completedObjectiveIds.add(obj.id);
+      const marker = this.missionMarkers.get(obj.id);
+      if (marker) marker.visible = false;
+
+      // Unlock any final objective once all previous objectives are completed
+      const allNonFinalDone = this.activeMission.objectives
+        .filter((o) => !o.requiresAllPrevious)
+        .every((o) => this.completedObjectiveIds.has(o.id));
+      if (allNonFinalDone) {
+        for (const o of this.activeMission.objectives) {
+          if (o.requiresAllPrevious && !this.completedObjectiveIds.has(o.id)) {
+            const m = this.missionMarkers.get(o.id);
+            if (m) m.visible = true;
+          }
+        }
+      }
+
+      const allDone = this.activeMission.objectives.every((o) => this.completedObjectiveIds.has(o.id));
+      if (allDone) {
+        this.triggerMissionVictory();
+        return;
+      }
+
+      this.audio.playChime(obj.kind === 'item' ? 'pickup' : 'charge');
+      this.audio.playDialogue(obj.dialogueId, (s) => this.setSubtitle(s), { interrupt: true });
+      this.emitHud(true);
+      return;
+    }
+
     if (action.kind === 'pickup_candle' && action.itemId) {
       this.collectedCandleIds.add(action.itemId);
       const obj = this.candleObjects.get(action.itemId);
@@ -1060,9 +1434,10 @@ export class LoadsheddingEngine {
     if (action.kind === 'npc_talk' && action.npcId) {
       const npc = this.npcRigs.find((n) => n.id === action.npcId);
       if (npc) {
-        const dirHint = CLUE_SHORT_BN[this.level.clueLineId];
+        const hint =
+          this.mode === 'mission' ? npc.labelBn : `${npc.labelBn} · ${CLUE_SHORT_BN[this.level.clueLineId]}`;
         this.audio.playDialogue(npc.lineId, (s) => this.setSubtitle(s), {
-          hint: `${npc.labelBn} · ${dirHint}`,
+          hint,
           interrupt: true,
         });
         this.emitHud(true);
@@ -1075,11 +1450,7 @@ export class LoadsheddingEngine {
       const obj = this.itemObjects.get(action.itemId);
       if (obj) obj.visible = false;
 
-      if (this.mode === 'open_world') {
-        this.battery = Math.min(100, this.battery + this.level.config.itemBonusCharge);
-        this.audio.playChime('pickup');
-        this.audio.playDialogue(this.activeMission.itemFoundLineId, (s) => this.setSubtitle(s), { interrupt: true });
-      } else if (this.level.config.itemBonusCharge > 0) {
+      if (this.level.config.itemBonusCharge > 0) {
         this.battery = Math.min(100, this.battery + this.level.config.itemBonusCharge);
         this.audio.playChime('charge');
         this.audio.playDialogue('bro_battery_item_found', (s) => this.setSubtitle(s), { interrupt: true });
@@ -1092,17 +1463,6 @@ export class LoadsheddingEngine {
     }
 
     if (action.kind === 'tea_charge') {
-      if (this.mode === 'open_world') {
-        this.battery = 100;
-        this.audio.playChime('charge');
-        if (!this.clueGiven) {
-          this.audio.playDialogue(this.activeMission.shopTaskLineId, (s) => this.setSubtitle(s), { interrupt: true });
-        } else {
-          this.audio.playDialogue(this.activeMission.doneLineId, (s) => this.setSubtitle(s), { interrupt: true });
-        }
-        this.emitHud(true);
-        return;
-      }
       if (!this.chargeUsed && this.level.config.teaStallCharge > 0) {
         this.chargeUsed = true;
         this.battery = Math.min(100, this.battery + this.level.config.teaStallCharge);
@@ -1119,31 +1479,18 @@ export class LoadsheddingEngine {
     if (action.kind === 'tea_give_items') {
       this.taskActive = false;
       this.clueGiven = true;
-      if (this.mode === 'open_world') {
-        this.clueText = formatCustomNames(this.activeMission.sisterHintBn, this.openWorldNames);
-        this.battery = 100;
-        this.audio.playChime('charge');
-        this.audio.playDialogue(this.activeMission.doneLineId, (s) => this.setSubtitle(s), { interrupt: true });
-      } else {
-        this.clueText = CLUE_SHORT_BN[this.level.clueLineId];
-        this.audio.playChime('charge');
-        this.audio.playDialogue('shop_task_done', (s) => this.setSubtitle(s), { interrupt: true });
-        this.audio.playDialogue(this.level.clueLineId, (s) => this.setSubtitle(s), {
-          hint: `ইঙ্গিত: ${this.clueText}`,
-        });
-      }
+      this.clueText = CLUE_SHORT_BN[this.level.clueLineId];
+      this.audio.playChime('charge');
+      this.audio.playDialogue('shop_task_done', (s) => this.setSubtitle(s), { interrupt: true });
+      this.audio.playDialogue(this.level.clueLineId, (s) => this.setSubtitle(s), {
+        hint: `ইঙ্গিত: ${this.clueText}`,
+      });
       this.emitHud(true);
       return;
     }
 
     if (action.kind === 'tea_talk') {
-      if (this.mode === 'open_world') {
-        this.audio.playDialogue(
-          this.clueGiven ? this.activeMission.doneLineId : this.activeMission.shopTaskLineId,
-          (s) => this.setSubtitle(s),
-          { interrupt: true }
-        );
-      } else if (this.clueGiven) {
+      if (this.clueGiven) {
         this.audio.playDialogue(this.level.clueLineId, (s) => this.setSubtitle(s), {
           hint: this.clueText ? `ইঙ্গিত: ${this.clueText}` : undefined,
           interrupt: true,
@@ -1160,20 +1507,36 @@ export class LoadsheddingEngine {
     }
   }
 
-  private setSubtitle(_sub: SubtitlePayload): void {
-    // Subtitles disabled per user preference so the viewport stays unobstructed in landscape & portrait
-    this.subtitle = null;
-    this.subtitleExpiresAt = 0;
-  }
-
-  private computeBaseFov(aspect: number): number {
-    if (aspect >= 1.2) return 62;
-    if (aspect >= 0.9) return 68;
-    // Widen vertical FOV on narrow portrait phones so alleys stay comfortably visible
-    return Math.min(84, 68 + (0.9 - aspect) * 32);
+  private setSubtitle(sub: SubtitlePayload): void {
+    this.subtitle = sub;
+    this.subtitleExpiresAt = performance.now() + sub.durationMs;
+    this.emitHud(true);
   }
 
   private computeNearbyAction(): NearbyAction | null {
+    if (this.mode === 'mission' && this.activeMission) {
+      const allNonFinalDone = this.activeMission.objectives
+        .filter((o) => !o.requiresAllPrevious)
+        .every((o) => this.completedObjectiveIds.has(o.id));
+
+      for (const obj of this.activeMission.objectives) {
+        if (this.completedObjectiveIds.has(obj.id)) continue;
+        if (obj.requiresAllPrevious && !allNonFinalDone) continue;
+        const d = Math.hypot(this.playerX - obj.x, this.playerZ - obj.z);
+        if (d < 3.6) {
+          return { kind: 'mission_objective', label: obj.actionLabel, objectiveId: obj.id };
+        }
+      }
+
+      for (const npc of this.npcRigs) {
+        const d = Math.hypot(this.playerX - npc.x, this.playerZ - npc.z);
+        if (d < 3.1) {
+          return { kind: 'npc_talk', label: 'Talk', npcId: npc.id };
+        }
+      }
+      return null;
+    }
+
     // Check item pickups first
     for (const def of this.level.items) {
       if (this.collectedItemIds.has(def.id)) continue;
@@ -1205,10 +1568,7 @@ export class LoadsheddingEngine {
       if (this.collectedItemIds.size >= this.level.items.length && !this.clueGiven) {
         return { kind: 'tea_give_items', label: 'Give' };
       }
-      if (this.mode === 'open_world' && this.battery < 95) {
-        return { kind: 'tea_charge', label: 'Full Charge' };
-      }
-      if (this.mode === 'story' && !this.chargeUsed && this.level.config.teaStallCharge > 0) {
+      if (!this.chargeUsed && this.level.config.teaStallCharge > 0) {
         return { kind: 'tea_charge', label: `Charge +${this.level.config.teaStallCharge}%` };
       }
       return { kind: 'tea_talk', label: 'Talk' };
@@ -1218,6 +1578,19 @@ export class LoadsheddingEngine {
   }
 
   private isPointInsideWall(x: number, z: number, margin: number): boolean {
+    if (this.mode === 'mission') {
+      if (Math.abs(x) > 22.8 - margin || Math.abs(z) > 22.8 - margin) return true;
+      for (const b of this.boxColliders) {
+        if (x > b.minX - margin && x < b.maxX + margin && z > b.minZ - margin && z < b.maxZ + margin) {
+          return true;
+        }
+      }
+      for (const c of this.colliders) {
+        if (Math.hypot(x - c.x, z - c.z) < c.r + margin) return true;
+      }
+      return false;
+    }
+
     const { cellSize, rows, cols } = this.level;
     const half = cellSize * 0.5 + margin;
     const cell = this.level.worldToGrid(x, z);
@@ -1254,9 +1627,46 @@ export class LoadsheddingEngine {
     return { x: safeX, z: safeZ };
   }
 
-  private resolveCollisions(nx: number, nz: number): WorldPoint {
+  private resolveCollisions(nx: number, nz: number, radius = PLAYER_RADIUS): WorldPoint {
     let x = nx;
     let z = nz;
+
+    if (this.mode === 'mission') {
+      const lim = 22.8 - radius;
+      x = Math.max(-lim, Math.min(lim, x));
+      z = Math.max(-lim, Math.min(lim, z));
+      for (const b of this.boxColliders) {
+        const closestX = Math.max(b.minX, Math.min(x, b.maxX));
+        const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
+        const dx = x - closestX;
+        const dz = z - closestZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < radius * radius) {
+          const dist = Math.sqrt(distSq);
+          if (dist > 0.0001) {
+            const push = radius - dist;
+            x += (dx / dist) * push;
+            z += (dz / dist) * push;
+          } else {
+            z += radius;
+          }
+        }
+      }
+      for (const c of this.colliders) {
+        const dx = x - c.x;
+        const dz = z - c.z;
+        const minD = c.r + radius;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minD * minD && distSq > 0.0001) {
+          const dist = Math.sqrt(distSq);
+          const push = minD - dist;
+          x += (dx / dist) * push;
+          z += (dz / dist) * push;
+        }
+      }
+      return { x, z };
+    }
+
     const { cellSize, rows, cols } = this.level;
     const halfCell = cellSize * 0.5;
     const curCell = this.level.worldToGrid(x, z);
@@ -1272,14 +1682,14 @@ export class LoadsheddingEngine {
           const dx = x - closestX;
           const dz = z - closestZ;
           const distSq = dx * dx + dz * dz;
-          if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+          if (distSq < radius * radius) {
             const dist = Math.sqrt(distSq);
             if (dist > 0.0001) {
-              const push = PLAYER_RADIUS - dist;
+              const push = radius - dist;
               x += (dx / dist) * push;
               z += (dz / dist) * push;
             } else {
-              z += PLAYER_RADIUS;
+              z += radius;
             }
           }
         }
@@ -1289,7 +1699,7 @@ export class LoadsheddingEngine {
     for (const c of this.colliders) {
       const dx = x - c.x;
       const dz = z - c.z;
-      const minD = c.r + PLAYER_RADIUS;
+      const minD = c.r + radius;
       const distSq = dx * dx + dz * dz;
       if (distSq < minD * minD && distSq > 0.0001) {
         const dist = Math.sqrt(distSq);
@@ -1304,6 +1714,14 @@ export class LoadsheddingEngine {
 
   private updateTorchTransform(): void {
     if (!this.torchLight || !this.playerRig || !this.torchCone) return;
+
+    const isDayMission = this.mode === 'mission' && this.activeMission?.timeOfDay === 'day';
+    if (isDayMission) {
+      this.torchLight.intensity = 0;
+      this.torchCone.visible = false;
+      this.playerRig.phoneLed.visible = false;
+      return;
+    }
 
     const fwdX = -Math.sin(this.playerYaw);
     const fwdZ = -Math.cos(this.playerYaw);
@@ -1405,12 +1823,12 @@ export class LoadsheddingEngine {
     } else if (this.phase === 'playing') {
       this.updateGameplay(dt);
     } else if (this.phase === 'victory') {
-      // Emotional kneeling hug & soft crying reunion animation between brother and Mitu
+      // Emotional kneeling hug & soft relief animation between brother and Mitu
       this.reunionTime += dt;
       this.titleOrbitAngle += dt * 0.24;
 
-      const sisX = this.level.chosenSister.x;
-      const sisZ = this.level.chosenSister.z;
+      const sisX = this.mode === 'mission' ? this.sisterX : this.level.chosenSister.x;
+      const sisZ = this.mode === 'mission' ? this.sisterZ : this.level.chosenSister.z;
       const dirX = this.playerX - sisX;
       const dirZ = this.playerZ - sisZ;
       const len = Math.max(0.001, Math.hypot(dirX, dirZ));
@@ -1422,12 +1840,13 @@ export class LoadsheddingEngine {
       const faceSisterYaw = Math.atan2(this.playerX - sisX, this.playerZ - sisZ);
       this.playerYaw = THREE.MathUtils.damp(this.playerYaw, faceSisterYaw, 5, dt);
       const faceBrotherYaw = Math.atan2(this.playerX - sisX, this.playerZ - sisZ);
+      this.sisterRig.root.position.set(sisX, 0, sisZ);
       this.sisterRig.root.rotation.y = THREE.MathUtils.damp(this.sisterRig.root.rotation.y, faceBrotherYaw, 5, dt);
 
       const sob = Math.sin(this.reunionTime * 5.2);
       const sobSlow = Math.sin(this.reunionTime * 2.6);
 
-      // Brother kneels down tenderly on both knees and wraps both arms around Mitu
+      // Brother kneels down tenderly and wraps both arms around Mitu
       this.playerRig.root.position.set(this.playerX, 0, this.playerZ);
       this.playerRig.root.rotation.y = this.playerYaw;
       this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, -0.36 + sob * 0.012, 4.5, dt);
@@ -1447,18 +1866,26 @@ export class LoadsheddingEngine {
       this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, 1.15, 5, dt);
       this.playerRig.rightElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbow.rotation.x, 0.58, 5, dt);
 
-      // Mitu leans gently against brother's shoulder crying in relief
-      this.sisterRig.body.position.y = THREE.MathUtils.damp(this.sisterRig.body.position.y, Math.abs(sob) * 0.02, 6, dt);
-      this.sisterRig.body.rotation.x = THREE.MathUtils.damp(this.sisterRig.body.rotation.x, 0.22 + sobSlow * 0.04, 4.5, dt);
-      this.sisterRig.waveArm.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.z, -1.25, 5, dt);
-      this.sisterRig.waveElbow.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveElbow.rotation.z, -0.9, 5, dt);
-      this.sisterRig.head.rotation.x = THREE.MathUtils.damp(this.sisterRig.head.rotation.x, 0.14 + sob * 0.05, 5, dt);
-      this.sisterRig.head.rotation.z = THREE.MathUtils.damp(this.sisterRig.head.rotation.z, -0.18 + sobSlow * 0.05, 5, dt);
+      // Reset Mitu's legs cleanly & lean gently against brother
+      this.sisterRig.leftLeg.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftLeg.rotation.x, 0, 6, dt);
+      this.sisterRig.rightLeg.rotation.x = THREE.MathUtils.damp(this.sisterRig.rightLeg.rotation.x, 0, 6, dt);
+      this.sisterRig.leftKnee.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftKnee.rotation.x, 0, 6, dt);
+      this.sisterRig.rightKnee.rotation.x = THREE.MathUtils.damp(this.sisterRig.rightKnee.rotation.x, 0, 6, dt);
+      this.sisterRig.body.position.y = THREE.MathUtils.damp(this.sisterRig.body.position.y, Math.abs(sob) * 0.018, 6, dt);
+      this.sisterRig.chest.rotation.x = THREE.MathUtils.damp(this.sisterRig.chest.rotation.x, 0.2 + sobSlow * 0.035, 4.5, dt);
+      this.sisterRig.leftArm.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftArm.rotation.x, -1.0, 5, dt);
+      this.sisterRig.leftElbow.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftElbow.rotation.x, -0.5, 5, dt);
+      this.sisterRig.waveArm.rotation.x = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.x, -1.0, 5, dt);
+      this.sisterRig.waveArm.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.z, -0.25, 5, dt);
+      this.sisterRig.waveElbow.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveElbow.rotation.z, -0.35, 5, dt);
+      this.sisterRig.head.rotation.x = THREE.MathUtils.damp(this.sisterRig.head.rotation.x, 0.14 + sob * 0.04, 5, dt);
+      this.sisterRig.head.rotation.z = THREE.MathUtils.damp(this.sisterRig.head.rotation.z, -0.15 + sobSlow * 0.04, 5, dt);
 
-      // Keep soft warm light illuminating the hugging siblings
+      // Keep soft warm light illuminating the hugging siblings (except in sunny daytime)
+      const isDay = this.mode === 'mission' && this.activeMission?.timeOfDay === 'day';
       this.torchLight.position.set(this.playerX + 1.1, 2.2, this.playerZ + 1.2);
       this.torchTarget.position.set((this.playerX + sisX) * 0.5, 0.72, (this.playerZ + sisZ) * 0.5);
-      this.torchLight.intensity = 34;
+      this.torchLight.intensity = isDay ? 0 : 34;
       this.torchCone.visible = false;
 
       const sx = (this.playerX + sisX) * 0.5;
@@ -1473,8 +1900,16 @@ export class LoadsheddingEngine {
   }
 
   private animateAmbience(t: number, dt: number): void {
+    const isDayMission = this.mode === 'mission' && this.activeMission?.timeOfDay === 'day';
+    const isDuskMission = this.mode === 'mission' && this.activeMission?.timeOfDay === 'dusk';
+
     if (this.teaStallRig) {
-      const lit = this.level.config.teaStallCharge > 0 || this.level.config.id <= 8 || this.powerComebackTimer > 0;
+      const lit =
+        !isDayMission &&
+        (this.mode === 'mission' ||
+          this.level.config.teaStallCharge > 0 ||
+          this.level.config.id <= 8 ||
+          this.powerComebackTimer > 0);
       if (lit) {
         const flick = 0.88 + Math.sin(t * 7.3) * 0.08 + Math.sin(t * 17.1) * 0.05;
         this.teaStallRig.lanternLight.intensity = 13.5 * flick;
@@ -1483,36 +1918,61 @@ export class LoadsheddingEngine {
         this.teaStallRig.lanternFlame.scale.set(0.75, 1.25 + Math.sin(t * 11.4) * 0.16, 0.75);
         this.teaStallRig.lanternHalo.material.opacity = 0.55 + Math.sin(t * 8.1) * 0.08;
       } else {
-        this.teaStallRig.signLight.intensity = 1.6;
-        this.teaStallRig.signMaterial.emissiveIntensity = 0.48;
+        this.teaStallRig.lanternLight.intensity = 0;
+        this.teaStallRig.signLight.intensity = isDayMission ? 0 : 1.6;
+        this.teaStallRig.signMaterial.emissiveIntensity = isDayMission ? 0.12 : 0.48;
       }
       this.teaStallRig.lanternGroup.rotation.z = Math.sin(t * 1.4) * 0.035;
       this.teaStallRig.shopkeeperBody.scale.y = 1 + Math.sin(t * 2.0) * 0.015;
       this.teaStallRig.shopkeeperHead.rotation.y = Math.sin(t * 0.75) * 0.18;
     }
 
-    // Power comeback / rain lightning dynamic atmosphere lighting
-    const powerLit = this.powerComebackTimer > 0;
-    if (this.lightningFlash > 0) {
-      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.4);
-    }
-    const targetHemi = (powerLit ? 1.65 : 0.66) + this.lightningFlash * 1.3;
-    const targetMoon = (powerLit ? 1.25 : 0.78) + this.lightningFlash * 2.2;
-    this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemi, 3.8, dt);
-    this.moonLight.intensity = THREE.MathUtils.damp(this.moonLight.intensity, targetMoon, 4.5, dt);
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      const targetFog = powerLit ? 0.02 : this.level.config.hasRain ? 0.041 : 0.036;
-      this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFog, 2.5, dt);
-    }
-    if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.lerp(powerLit ? _bgColorPower : _bgColorNight, 1 - Math.exp(-2.8 * dt));
-    }
-    for (const mat of this.houseWindowMats) {
-      const base = mat.userData?.baseWarm ? 0.78 : 0.0;
-      const targetEm = powerLit ? 1.15 : base;
-      if (Math.abs(mat.emissiveIntensity - targetEm) > 0.004) {
+    // Dynamic atmosphere lighting (only sway night/power-comeback in night/level mode)
+    if (!isDayMission && !isDuskMission) {
+      const powerLit = this.powerComebackTimer > 0;
+      if (this.lightningFlash > 0) {
+        this.lightningFlash = Math.max(0, this.lightningFlash - dt * 2.4);
+      }
+      const targetHemi = (powerLit ? 1.65 : 0.66) + this.lightningFlash * 1.3;
+      const targetMoon = (powerLit ? 1.25 : 0.78) + this.lightningFlash * 2.2;
+      this.hemiLight.intensity = THREE.MathUtils.damp(this.hemiLight.intensity, targetHemi, 3.8, dt);
+      this.moonLight.intensity = THREE.MathUtils.damp(this.moonLight.intensity, targetMoon, 4.5, dt);
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        const targetFog = powerLit
+          ? 0.02
+          : this.mode === 'mission'
+            ? 0.024
+            : this.level.config.hasRain
+              ? 0.041
+              : 0.036;
+        this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, targetFog, 2.5, dt);
+      }
+      const targetBgHex = powerLit ? 0x202b3d : 0x091020;
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.lerp(new THREE.Color(targetBgHex), 1 - Math.exp(-2.8 * dt));
+      }
+      for (const mat of this.houseWindowMats) {
+        const base = mat.userData?.baseWarm ? 0.78 : 0.0;
+        const targetEm = powerLit ? 1.15 : base;
         mat.emissiveIntensity = THREE.MathUtils.damp(mat.emissiveIntensity, targetEm, 4.2, dt);
       }
+    }
+
+    // Animate Open-World Mission objective beacon rings
+    if (this.mode === 'mission') {
+      this.missionMarkers.forEach((marker) => {
+        if (!marker.visible) return;
+        const ring = marker.getObjectByName('markerRing');
+        const orb = marker.getObjectByName('markerOrb');
+        if (ring) {
+          const s = 0.92 + Math.sin(t * 3.2) * 0.1;
+          ring.scale.set(s, s, 1);
+        }
+        if (orb && orb instanceof THREE.Sprite) {
+          orb.position.y = 2.0 + Math.sin(t * 2.5) * 0.18;
+          orb.material.opacity = 0.45 + 0.25 * Math.sin(t * 3.8);
+        }
+      });
     }
 
     // Candle flicker in player's left hand
@@ -1528,8 +1988,8 @@ export class LoadsheddingEngine {
       }
     }
 
-    // Rain streak motion around player (skip while paused)
-    if (this.phase !== 'paused' && this.rainLines && this.rainPositions) {
+    // Rain streak motion around player
+    if (this.rainLines && this.rainPositions) {
       const pos = this.rainPositions;
       const count = pos.length / 6;
       for (let i = 0; i < count; i++) {
@@ -1550,7 +2010,7 @@ export class LoadsheddingEngine {
       (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    if (this.phase !== 'paused' && this.fireflies && this.fireflies.visible) {
+    if (this.fireflies && this.fireflies.visible) {
       const posAttr = this.fireflies.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.fireflyPhases.length; i++) {
         const ph = this.fireflyPhases[i];
@@ -1594,18 +2054,18 @@ export class LoadsheddingEngine {
       }
     }
 
-    if (this.sisterRig && this.phase === 'playing') {
+    if (this.sisterRig && this.phase === 'playing' && this.mode === 'levels') {
       const d = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
       this.sisterRig.body.scale.y = 1 + Math.sin(t * 2.8) * 0.024;
       if (d < 9.5) {
         const targetYaw = Math.atan2(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
         this.sisterRig.root.rotation.y = THREE.MathUtils.damp(this.sisterRig.root.rotation.y, targetYaw, 3.2, dt);
-        this.sisterRig.waveArm.rotation.z = -1.85 + Math.sin(t * 5.2) * 0.26;
-        this.sisterRig.waveElbow.rotation.z = -0.35 + Math.sin(t * 5.2 - 0.6) * 0.22;
+        this.sisterRig.waveArm.rotation.z = 1.95 + Math.sin(t * 5.2) * 0.28;
+        this.sisterRig.waveElbow.rotation.z = 0.3 + Math.sin(t * 5.2 - 0.6) * 0.22;
         this.sisterRig.head.rotation.y = Math.sin(t * 1.6) * 0.1;
       } else {
-        this.sisterRig.waveArm.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.z, -0.22, 4, dt);
-        this.sisterRig.waveElbow.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveElbow.rotation.z, -0.18, 4, dt);
+        this.sisterRig.waveArm.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.z, 0.16, 4, dt);
+        this.sisterRig.waveElbow.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveElbow.rotation.z, 0.1, 4, dt);
         this.sisterRig.head.rotation.y = Math.sin(t * 1.2) * 0.24;
       }
     }
@@ -1622,8 +2082,8 @@ export class LoadsheddingEngine {
       }
     }
 
-    // Sudden 30-second power comeback event!
-    if (this.level.config.hasPowerComeback) {
+    // Sudden 30-second power comeback event! (Levels mode only)
+    if (this.mode === 'levels' && this.level.config.hasPowerComeback) {
       if (!this.powerComebackTriggered && (this.elapsedSeconds >= this.powerComebackTriggerAt || this.battery <= 8.5)) {
         this.powerComebackTriggered = true;
         this.powerComebackTimer = 30;
@@ -1638,8 +2098,8 @@ export class LoadsheddingEngine {
       }
     }
 
-    // Rain thunder & lightning flashes
-    if (this.level.config.hasRain) {
+    // Rain thunder & lightning flashes (Levels mode only)
+    if (this.mode === 'levels' && this.level.config.hasRain) {
       this.nextLightningAt -= dt;
       if (this.nextLightningAt <= 0) {
         this.lightningFlash = 1.0;
@@ -1656,9 +2116,15 @@ export class LoadsheddingEngine {
       }
     }
 
-    // Battery ONLY drains when Torch is ON
-    if (this.torchOn && this.battery > 0) {
-      this.battery = Math.max(0, this.battery - this.level.config.drainPerSecond * dt);
+    // Battery ONLY drains when Torch is ON and active mode uses battery
+    const drainRate =
+      this.mode === 'mission'
+        ? this.activeMission && this.activeMission.hasBattery
+          ? this.activeMission.drainPerSecond
+          : 0
+        : this.level.config.drainPerSecond;
+    if (drainRate > 0 && this.torchOn && this.battery > 0) {
+      this.battery = Math.max(0, this.battery - drainRate * dt);
       if (this.battery <= 7 && !this.warn7Played) {
         this.warn7Played = true;
         this.audio.playDialogue('bro_low_battery_warn', (s) => this.setSubtitle(s));
@@ -1689,12 +2155,7 @@ export class LoadsheddingEngine {
     const mag = Math.hypot(ix, iy);
     const hasMove = mag > 0.06;
     const targetSpeed = hasMove ? maxSpeed * Math.min(1, mag) : 0;
-    this.currentSpeed = THREE.MathUtils.damp(
-      this.currentSpeed,
-      targetSpeed,
-      hasMove ? (isRunningNow ? 13.0 : 9.0) : 9.5,
-      dt
-    );
+    this.currentSpeed = THREE.MathUtils.damp(this.currentSpeed, targetSpeed, hasMove ? 8.5 : 9.0, dt);
     const walkBlend = Math.min(1, this.currentSpeed / WALK_SPEED);
     const runBlend = Math.max(0, Math.min(1, (this.currentSpeed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED)));
     const moveBlend = walkBlend;
@@ -1733,8 +2194,7 @@ export class LoadsheddingEngine {
     this.turnRate = THREE.MathUtils.damp(this.turnRate, Math.max(-1.6, Math.min(1.6, desiredTurnDelta)), 8, dt);
 
     const tNow = performance.now() * 0.001;
-    // পায়ের গতি হাঁটার দূরত্বের সাথে মেলানো, যাতে পা পিছলে না যায়
-    const cycleRate = this.currentSpeed * 2.7;
+    const cycleRate = 2.6 + 6.9 * walkBlend + 4.4 * runBlend;
     this.walkCycle += dt * cycleRate * (moveBlend > 0.06 ? 1 : 0);
     if (moveBlend > 0.2) {
       this.stepAccum += dt * (walkBlend + runBlend * 0.65);
@@ -1771,38 +2231,32 @@ export class LoadsheddingEngine {
     this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, rShoulderTarget, 11, dt);
     this.playerRig.rightElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbow.rotation.x, rElbowTarget, 11, dt);
 
-    const bob = Math.abs(s) * (0.048 * walkBlend + 0.052 * runBlend);
-    const idleBreath = Math.sin(tNow * 2.0) * 0.015 * (1 - moveBlend);
-    this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, bob + idleBreath, 14, dt);
-    this.playerRig.body.rotation.z = THREE.MathUtils.damp(
-      this.playerRig.body.rotation.z,
-      -this.turnRate * 0.055 * (0.35 + 0.65 * moveBlend),
-      9,
-      dt
-    );
+    const bob = Math.abs(s) * (0.05 * walkBlend + 0.045 * runBlend);
+    const idleBreath = Math.sin(tNow * 2.1) * 0.012 * (1 - moveBlend);
+    this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, bob + idleBreath, 12, dt);
     this.playerRig.chest.rotation.x = THREE.MathUtils.damp(
       this.playerRig.chest.rotation.x,
-      -0.065 * walkBlend - 0.175 * runBlend + Math.sin(tNow * 2.0) * 0.018,
-      10,
+      -0.07 * walkBlend - 0.14 * runBlend + Math.sin(tNow * 2.1) * 0.015,
+      9,
       dt
     );
-    this.playerRig.chest.rotation.y = THREE.MathUtils.damp(this.playerRig.chest.rotation.y, -s * 0.115 * moveBlend, 11, dt);
+    this.playerRig.chest.rotation.y = THREE.MathUtils.damp(this.playerRig.chest.rotation.y, -s * 0.1 * moveBlend, 10, dt);
     this.playerRig.chest.rotation.z = THREE.MathUtils.damp(
       this.playerRig.chest.rotation.z,
-      -this.turnRate * 0.085 * (0.4 + 0.6 * moveBlend) + Math.sin(tNow * 1.1) * 0.012 * (1 - moveBlend),
-      9,
+      -this.turnRate * 0.075 * (0.4 + 0.6 * moveBlend),
+      8,
       dt
     );
     this.playerRig.head.rotation.y = THREE.MathUtils.damp(
       this.playerRig.head.rotation.y,
-      this.turnRate * 0.28 + (1 - moveBlend) * Math.sin(tNow * 0.85) * 0.11,
-      8.5,
+      this.turnRate * 0.24 + (1 - moveBlend) * Math.sin(tNow * 0.9) * 0.09,
+      8,
       dt
     );
     this.playerRig.head.rotation.x = THREE.MathUtils.damp(
       this.playerRig.head.rotation.x,
-      0.035 * walkBlend + 0.09 * runBlend + Math.sin(tNow * 1.5) * 0.024,
-      9,
+      0.04 * moveBlend + Math.sin(tNow * 1.4) * 0.025,
+      8,
       dt
     );
 
@@ -1818,21 +2272,15 @@ export class LoadsheddingEngine {
       sy = (Math.random() - 0.5) * 0.12;
     }
 
-    const targetFov = this.baseFov + runBlend * 6.5;
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
-      this.camera.updateProjectionMatrix();
-    }
-
     if (this.cameraMode === 'third') {
-      const camDist = (this.camera.aspect < 0.85 ? 5.25 : 4.6) + runBlend * 0.35;
-      const camH = (this.camera.aspect < 0.85 ? 2.1 : 1.9) + this.camPitch * 2.3;
+      const camDist = 4.6;
+      const camH = 1.9 + this.camPitch * 2.3;
       const desiredX = this.playerX + Math.sin(this.camYaw) * camDist;
       const desiredZ = this.playerZ + Math.cos(this.camYaw) * camDist;
       const safe = this.computeSafeCameraPos(this.playerX, this.playerZ, desiredX, desiredZ);
       _camPos.set(safe.x + sx, camH + sy, safe.z);
-      this.camera.position.lerp(_camPos, 1 - Math.exp(-8.8 * dt));
-      _lookAtPos.set(this.playerX, 1.38 + Math.abs(s) * 0.018 * moveBlend, this.playerZ);
+      this.camera.position.lerp(_camPos, 1 - Math.exp(-10.5 * dt));
+      _lookAtPos.set(this.playerX, 1.38, this.playerZ);
       this.camera.lookAt(_lookAtPos);
     } else if (this.cameraMode === 'first') {
       const headBob = Math.abs(s) * 0.035 * moveBlend;
@@ -1861,33 +2309,36 @@ export class LoadsheddingEngine {
     this.updateTorchTransform();
 
     this.audio.updateListener(this.playerX, 1.5, this.playerZ, -Math.sin(this.camYaw), -Math.cos(this.camYaw));
-    this.audio.updateSisterPosition(this.level.chosenSister.x, 1.0, this.level.chosenSister.z);
 
-    for (const r of this.level.rickshaws) {
-      if (Math.hypot(this.playerX - r.x, this.playerZ - r.z) < 3.4) {
-        this.audio.playRickshawBell(0.24, 0.2, 16000);
-        break;
+    if (this.mode === 'mission') {
+      // Active Sister Mitu companion follow AI with obstacle steering & articulated walk/run/idle gait!
+      this.updateSisterCompanion(dt, tNow);
+    } else {
+      this.audio.updateSisterPosition(this.level.chosenSister.x, 1.0, this.level.chosenSister.z);
+
+      for (const r of this.level.rickshaws) {
+        if (Math.hypot(this.playerX - r.x, this.playerZ - r.z) < 3.4) {
+          this.audio.playRickshawBell(0.24, 0.2, 16000);
+          break;
+        }
       }
-    }
 
-    // Periodic non-overlapping spatial sister voice calls
-    const distToSister = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
-    this.sisterCallTimer -= dt;
-    if (this.sisterCallTimer <= 0 && !this.owSisterFound) {
-      const [minI, maxI] = this.level.config.sisterCallInterval;
-      this.sisterCallTimer = minI + Math.random() * (maxI - minI);
-      const lineId =
-        this.mode === 'open_world'
-          ? this.activeMission.sisterCallLineId
-          : SISTER_CALL_IDS[this.sisterCallIndex % SISTER_CALL_IDS.length];
-      this.sisterCallIndex++;
-      this.audio.playSpatialSisterCall(
-        lineId,
-        { x: this.level.chosenSister.x, y: 1.0, z: this.level.chosenSister.z },
-        distToSister,
-        this.level.config.sisterHearDistance,
-        (s) => this.setSubtitle(s)
-      );
+      // Periodic non-overlapping spatial sister voice calls
+      const distToSister = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
+      this.sisterCallTimer -= dt;
+      if (this.sisterCallTimer <= 0) {
+        const [minI, maxI] = this.level.config.sisterCallInterval;
+        this.sisterCallTimer = minI + Math.random() * (maxI - minI);
+        const lineId = SISTER_CALL_IDS[this.sisterCallIndex % SISTER_CALL_IDS.length];
+        this.sisterCallIndex++;
+        this.audio.playSpatialSisterCall(
+          lineId,
+          { x: this.level.chosenSister.x, y: 1.0, z: this.level.chosenSister.z },
+          distToSister,
+          this.level.config.sisterHearDistance,
+          (s) => this.setSubtitle(s)
+        );
+      }
     }
 
     // Update patrolling / sleeping alley dogs AI
@@ -1962,16 +2413,160 @@ export class LoadsheddingEngine {
     }
     this.dogChasingAny = chasingAny;
 
-    if (distToSister < SISTER_FIND_DIST && !(this.mode === 'open_world' && this.owSisterFound)) {
-      this.triggerVictory();
-      return;
+    if (this.mode === 'levels') {
+      const distToSister = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
+      if (distToSister < SISTER_FIND_DIST) {
+        this.triggerVictory();
+        return;
+      }
+    } else if (this.activeMission) {
+      for (const r of this.activeMission.rickshaws) {
+        if (Math.hypot(this.playerX - r.x, this.playerZ - r.z) < 3.2) {
+          this.audio.playRickshawBell(0.22, 0.2, 16000);
+          break;
+        }
+      }
     }
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.22 || this.lastHudPhase !== this.phase) {
+    if (this.hudEmitAccum >= 0.12 || this.lastHudPhase !== this.phase) {
       this.hudEmitAccum = 0;
       this.emitHud(false);
     }
+  }
+
+  // Smooth articulated companion follow AI so Mitu genuinely walks/jogs/runs beside & behind Brother
+  private updateSisterCompanion(dt: number, tNow: number): void {
+    if (!this.sisterRig) return;
+    const dxToBro = this.playerX - this.sisterX;
+    const dzToBro = this.playerZ - this.sisterZ;
+    const distToBro = Math.hypot(dxToBro, dzToBro);
+
+    // Safety catch-up warp if player somehow got far ahead
+    if (distToBro > 14.5) {
+      const backX = Math.sin(this.playerYaw) * 1.9;
+      const backZ = Math.cos(this.playerYaw) * 1.9;
+      const safe = this.resolveCollisions(this.playerX + backX, this.playerZ + backZ, 0.34);
+      this.sisterX = safe.x;
+      this.sisterZ = safe.z;
+    }
+
+    // Desired spot gently behind and slightly left/right of Brother
+    const backX = Math.sin(this.playerYaw);
+    const backZ = Math.cos(this.playerYaw);
+    const rightX = Math.cos(this.playerYaw);
+    const rightZ = -Math.sin(this.playerYaw);
+    const targetX = this.playerX + backX * 1.55 - rightX * 0.85;
+    const targetZ = this.playerZ + backZ * 1.55 - rightZ * 0.85;
+
+    const tx = targetX - this.sisterX;
+    const tz = targetZ - this.sisterZ;
+    const distTarget = Math.hypot(tx, tz);
+
+    let desiredSpeed = 0;
+    if (distToBro > 1.85 && distTarget > 0.35) {
+      desiredSpeed = distToBro > 4.2 ? 6.4 : distToBro > 2.6 ? 4.2 : 2.7;
+    }
+    this.sisterSpeed = THREE.MathUtils.damp(this.sisterSpeed, desiredSpeed, desiredSpeed > 0 ? 7.5 : 8.5, dt);
+
+    if (this.sisterSpeed > 0.12) {
+      const baseAngle = Math.atan2(tx, tz);
+      // Light obstacle steering across 5 angles so Mitu goes around houses/bench/pond cleanly
+      const offsets = [0, 0.45, -0.45, 0.95, -0.95, 1.45, -1.45];
+      let chosenAngle = baseAngle;
+      for (const off of offsets) {
+        const ang = baseAngle + off;
+        const probeX = this.sisterX + Math.sin(ang) * 0.95;
+        const probeZ = this.sisterZ + Math.cos(ang) * 0.95;
+        if (!this.isPointInsideWall(probeX, probeZ, 0.36)) {
+          chosenAngle = ang;
+          break;
+        }
+      }
+
+      const step = this.sisterSpeed * dt;
+      const next = this.resolveCollisions(
+        this.sisterX + Math.sin(chosenAngle) * step,
+        this.sisterZ + Math.cos(chosenAngle) * step,
+        0.34
+      );
+      this.sisterX = next.x;
+      this.sisterZ = next.z;
+
+      // Sister local forward is +Z -> yaw = atan2(dirX, dirZ)
+      let diff = chosenAngle - this.sisterYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.sisterYaw += diff * (1 - Math.exp(-9.5 * dt));
+    } else {
+      // Gently turn head/body to look at Brother when idle
+      const lookYaw = Math.atan2(dxToBro, dzToBro);
+      let diff = lookYaw - this.sisterYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.sisterYaw += diff * (1 - Math.exp(-4.5 * dt));
+    }
+
+    const walkBlend = Math.min(1, this.sisterSpeed / 3.8);
+    const runBlend = Math.max(0, Math.min(1, (this.sisterSpeed - 3.8) / 2.6));
+    const moveBlend = Math.min(1, this.sisterSpeed / 1.4);
+
+    this.sisterWalkCycle += dt * (3.0 + 7.4 * walkBlend + 4.2 * runBlend) * (moveBlend > 0.08 ? 1 : 0);
+    const s = Math.sin(this.sisterWalkCycle);
+    const c = Math.cos(this.sisterWalkCycle);
+
+    // Remember: SisterRig faces +Z!
+    // Forward thigh swing (+Z) = negative X rotation; backward knee bend (-Z) = positive X rotation.
+    const legAmp = 0.56 * walkBlend + 0.3 * runBlend;
+    const kneeAmp = 0.55 * walkBlend + 0.36 * runBlend;
+    const lHip = -s * legAmp * moveBlend;
+    const rHip = s * legAmp * moveBlend;
+    const lKnee = Math.max(0.04 * moveBlend, (-c * kneeAmp + 0.28 * walkBlend + 0.14 * runBlend) * moveBlend);
+    const rKnee = Math.max(0.04 * moveBlend, (c * kneeAmp + 0.28 * walkBlend + 0.14 * runBlend) * moveBlend);
+
+    this.sisterRig.leftLeg.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftLeg.rotation.x, lHip, 13, dt);
+    this.sisterRig.rightLeg.rotation.x = THREE.MathUtils.damp(this.sisterRig.rightLeg.rotation.x, rHip, 13, dt);
+    this.sisterRig.leftKnee.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftKnee.rotation.x, lKnee, 14, dt);
+    this.sisterRig.rightKnee.rotation.x = THREE.MathUtils.damp(this.sisterRig.rightKnee.rotation.x, rKnee, 14, dt);
+
+    // Natural opposing arm swing while walking/running
+    const lArm = s * (0.44 * walkBlend + 0.26 * runBlend) * moveBlend;
+    const rArm = -s * (0.44 * walkBlend + 0.26 * runBlend) * moveBlend;
+    this.sisterRig.leftArm.rotation.x = THREE.MathUtils.damp(this.sisterRig.leftArm.rotation.x, lArm, 12, dt);
+    this.sisterRig.leftElbow.rotation.x = THREE.MathUtils.damp(
+      this.sisterRig.leftElbow.rotation.x,
+      -0.14 - (0.2 + 0.25 * runBlend) * moveBlend,
+      12,
+      dt
+    );
+    this.sisterRig.waveArm.rotation.x = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.x, rArm, 12, dt);
+    this.sisterRig.waveArm.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveArm.rotation.z, 0.12, 8, dt);
+    this.sisterRig.waveElbow.rotation.z = THREE.MathUtils.damp(this.sisterRig.waveElbow.rotation.z, 0.08, 8, dt);
+    this.sisterRig.waveElbow.rotation.x = THREE.MathUtils.damp(
+      this.sisterRig.waveElbow.rotation.x,
+      -0.14 - (0.2 + 0.25 * runBlend) * moveBlend,
+      12,
+      dt
+    );
+
+    const bob = Math.abs(s) * (0.042 * walkBlend + 0.036 * runBlend) * moveBlend;
+    const breath = Math.sin(tNow * 2.6) * 0.012 * (1 - moveBlend);
+    this.sisterRig.body.position.y = THREE.MathUtils.damp(this.sisterRig.body.position.y, bob + breath, 12, dt);
+    this.sisterRig.chest.rotation.x = THREE.MathUtils.damp(
+      this.sisterRig.chest.rotation.x,
+      0.06 * walkBlend + 0.1 * runBlend,
+      9,
+      dt
+    );
+    this.sisterRig.head.rotation.y = THREE.MathUtils.damp(
+      this.sisterRig.head.rotation.y,
+      (1 - moveBlend) * Math.sin(tNow * 1.1) * 0.14,
+      6,
+      dt
+    );
+
+    this.sisterRig.root.position.set(this.sisterX, 0, this.sisterZ);
+    this.sisterRig.root.rotation.y = this.sisterYaw;
   }
 
   private triggerVictory(): void {
@@ -1984,15 +2579,6 @@ export class LoadsheddingEngine {
     this.joystickX = 0;
     this.joystickY = 0;
     this.torchOn = true;
-
-    if (this.mode === 'open_world') {
-      this.owSisterFound = true;
-      this.earnedStars = 3;
-      this.audio.playChime('victory');
-      this.audio.playDialogue(this.activeMission.sisterFoundLineId, (s) => this.setSubtitle(s), { interrupt: true });
-      this.emitHud(true);
-      return;
-    }
 
     const prevUnlocked = this.progress.unlockedLevel;
     this.earnedStars = computeStars(
@@ -2011,6 +2597,25 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
+  private triggerMissionVictory(): void {
+    this.phase = 'victory';
+    this.reunionTime = 0;
+    this.running = false;
+    this.cameraMode = 'third';
+    this.applyCameraModeVisibility();
+    this.keys.clear();
+    this.joystickX = 0;
+    this.joystickY = 0;
+    this.earnedStars = 3;
+    this.unlockedNextLevel = false;
+    this.audio.setRainActive(false);
+    this.audio.playChime('victory');
+    if (this.activeMission) {
+      this.audio.playDialogue(this.activeMission.completeLine, (s) => this.setSubtitle(s), { interrupt: true });
+    }
+    this.emitHud(true);
+  }
+
   private triggerGameOver(reason: GameOverReason): void {
     this.phase = 'gameover';
     this.gameOverReason = reason;
@@ -2025,64 +2630,34 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
-  private buildRadarMarkers(): RadarMarker[] {
-    if (this.phase !== 'playing') return [];
-    const markers: RadarMarker[] = [
-      {
-        id: 'tea',
-        kind: 'tea',
-        dx: this.level.teaStall.x - this.playerX,
-        dz: this.level.teaStall.z - this.playerZ,
-      },
-    ];
-    for (const it of this.level.items) {
-      if (this.collectedItemIds.has(it.id)) continue;
-      markers.push({
-        id: it.id,
-        kind: 'item',
-        dx: it.x - this.playerX,
-        dz: it.z - this.playerZ,
-      });
-    }
-    for (const npc of this.npcRigs) {
-      markers.push({
-        id: npc.id,
-        kind: 'npc',
-        dx: npc.x - this.playerX,
-        dz: npc.z - this.playerZ,
-      });
-    }
-    for (const dog of this.dogStates) {
-      if (dog.chasing || Math.hypot(dog.x - this.playerX, dog.z - this.playerZ) < 18) {
-        markers.push({
-          id: dog.rig.root.uuid,
-          kind: 'dog',
-          dx: dog.x - this.playerX,
-          dz: dog.z - this.playerZ,
-        });
-      }
-    }
-    if (this.clueGiven || this.owSisterFound || this.mode === 'open_world') {
-      markers.push({
-        id: 'sister',
-        kind: 'sister',
-        dx: this.level.chosenSister.x - this.playerX,
-        dz: this.level.chosenSister.z - this.playerZ,
-      });
-    }
-    return markers;
-  }
-
   private emitHud(force: boolean): void {
     if (!force && this.disposed) return;
     this.lastHudPhase = this.phase;
+
+    const missionObjectivesTotal = this.activeMission ? this.activeMission.objectives.length : 0;
+    const missionObjectivesDone = this.activeMission
+      ? this.activeMission.objectives.filter((o) => this.completedObjectiveIds.has(o.id)).length
+      : 0;
+    let missionCurrentGoalBn = '';
+    if (this.activeMission) {
+      const nextObj = this.activeMission.objectives.find((o) => !this.completedObjectiveIds.has(o.id));
+      missionCurrentGoalBn = nextObj ? nextObj.labelBn : 'সব কাজ সম্পন্ন!';
+    }
+
     this.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
       levelId: this.level.config.id,
-      levelTitleBn: this.level.config.titleBn,
+      levelTitleBn: this.mode === 'mission' && this.activeMission ? this.activeMission.titleBn : this.level.config.titleBn,
       taskTitleBn: this.level.config.taskTitleBn,
-      riddleBn: this.level.config.riddleBn,
+      riddleBn: this.mode === 'mission' && this.activeMission ? this.activeMission.subtitleBn : this.level.config.riddleBn,
+      missionId: this.activeMission ? this.activeMission.id : null,
+      missionTitleBn: this.activeMission ? this.activeMission.titleBn : '',
+      missionTimeOfDay: this.activeMission ? this.activeMission.timeOfDay : 'night',
+      missionObjectivesTotal,
+      missionObjectivesDone,
+      missionCurrentGoalBn,
+      hasBattery: this.mode === 'mission' && this.activeMission ? this.activeMission.hasBattery : true,
       cameraMode: this.cameraMode,
       battery: this.battery,
       torchOn: this.torchOn,
@@ -2091,7 +2666,7 @@ export class LoadsheddingEngine {
       candleActive: this.candleActive,
       candleSecondsLeft: this.candleSecondsLeft,
       powerComebackSeconds: this.powerComebackTimer,
-      isRaining: this.level.config.hasRain,
+      isRaining: this.mode === 'levels' && this.level.config.hasRain,
       dogChasing: this.dogChasingAny,
       timeRemaining: this.timeRemaining,
       elapsedSeconds: this.elapsedSeconds,
@@ -2108,21 +2683,13 @@ export class LoadsheddingEngine {
       settings: this.settings,
       unlockedNextLevel: this.unlockedNextLevel,
       earnedStars: this.earnedStars,
-      openWorldNames: this.openWorldNames,
-      owMissionTitleBn: formatCustomNames(this.activeMission.titleBn, this.openWorldNames),
-      owSisterFound: this.owSisterFound,
-      playerYaw: this.camYaw,
-      radarMarkers: this.mode === 'open_world' ? this.buildRadarMarkers() : [],
     });
   }
 
   private handleResize(): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    const aspect = w / h;
-    this.camera.aspect = aspect;
-    this.baseFov = this.computeBaseFov(aspect);
-    this.camera.fov = this.baseFov;
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
   }
@@ -2143,8 +2710,6 @@ export class LoadsheddingEngine {
       this.triggerNearbyAction();
     } else if (e.code === 'KeyK' && this.phase === 'playing') {
       this.toggleCandle();
-    } else if (e.code === 'KeyR' && this.phase === 'playing') {
-      this.toggleRunning();
     } else if (e.code === 'Enter' && this.phase === 'title') {
       this.openLevelSelect();
     }
@@ -2159,7 +2724,6 @@ export class LoadsheddingEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResizeBound);
-    window.removeEventListener('orientationchange', this.handleResizeBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
     window.removeEventListener('keyup', this.handleKeyUpBound);
     window.removeEventListener('blur', this.handleBlurBound);

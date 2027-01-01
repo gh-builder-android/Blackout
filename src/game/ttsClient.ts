@@ -1,97 +1,72 @@
-// Natural voice loader:
-// 1. Checks static ./voice/<file> MP3 first (if pre-generated files are bundled).
-// 2. Otherwise requests real, expressive Bengali TTS audio from server-side /api/tts.
-// 3. Caches decoded AudioBuffers in memory so each line is only fetched once.
+// Per-line cascading static voice loader for GitHub Pages (zero backend server!).
+// Priority for each individual dialogue line:
+//   1. ./voice/gemini/<id>.mp3  (Primary emotional Gemini TTS voice)
+//   2. ./voice/gemini/<id>.wav  (Fallback if WAV generated without ffmpeg)
+//   3. ./voice/edge/<id>.mp3    (Edge TTS backup ONLY while Gemini file is missing)
+//   4. ./voice/<id>.mp3         (Legacy flat path compatibility)
+//   5. null                     (Graceful silent Bangla subtitle fallback)
+
+import { DIALOGUE_LINES } from './dialogue';
 
 export class StaticVoiceCache {
   private bufferCache = new Map<string, AudioBuffer>();
-  private missingStatic = new Set<string>();
-  private failedApiUntil = new Map<string, number>();
+  private missingLines = new Set<string>();
   private inflight = new Map<string, Promise<AudioBuffer | null>>();
 
-  async getAudioBuffer(
-    lineId: string,
-    file: string,
-    levelId: number,
-    ctx: AudioContext
-  ): Promise<AudioBuffer | null> {
-    const cacheKey = `${levelId}:${lineId}`;
-    const cached = this.bufferCache.get(cacheKey);
-    if (cached) return cached;
+  private getCandidateUrls(file: string): string[] {
+    const base = file.replace(/\.mp3$/i, '');
+    return [
+      `./voice/gemini/${base}.mp3`,
+      `./voice/gemini/${base}.wav`,
+      `./voice/edge/${base}.mp3`,
+      `./voice/${base}.mp3`,
+    ];
+  }
 
-    const existing = this.inflight.get(cacheKey);
+  async getAudioBuffer(lineId: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+    const cached = this.bufferCache.get(lineId);
+    if (cached) return cached;
+    if (this.missingLines.has(lineId)) return null;
+
+    const existing = this.inflight.get(lineId);
     if (existing) return existing;
 
-    const retryAfter = this.failedApiUntil.get(cacheKey) ?? 0;
-    if (retryAfter > Date.now() && this.missingStatic.has(file)) {
-      return null;
-    }
+    const line = DIALOGUE_LINES[lineId];
+    if (!line) return null;
 
+    const candidates = this.getCandidateUrls(line.file);
     const task = (async () => {
-      // Try static bundled MP3 first if not known missing
-      if (!this.missingStatic.has(file)) {
-        try {
-          const res = await fetch(`./voice/${file}`, { method: 'GET' });
-          const ct = res.headers.get('content-type') || '';
-          if (res.ok && !ct.includes('text/html')) {
-            const arrayBuf = await res.arrayBuffer();
-            if (arrayBuf.byteLength >= 256) {
-              const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-              this.bufferCache.set(cacheKey, decoded);
-              return decoded;
-            }
-          }
-          this.missingStatic.add(file);
-        } catch {
-          this.missingStatic.add(file);
-        }
-      }
-
-      // Fetch natural human-acted Bengali voice from server-side Gemini 3.8 TTS
-      if ((this.failedApiUntil.get(cacheKey) ?? 0) > Date.now()) {
-        return null;
-      }
       try {
-        const res = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ lineId, levelId }),
-        });
-        if (!res.ok) {
-          // Back off on quota, missing key, or static hosts where /api/tts is absent
-          const backoffMs =
-            res.status === 503 || res.status === 404 || res.status === 405
-              ? 300_000
-              : res.status === 429
-                ? 60_000
-                : 15_000;
-          this.failedApiUntil.set(cacheKey, Date.now() + backoffMs);
-          return null;
+        for (const url of candidates) {
+          try {
+            const res = await fetch(url, { method: 'GET' });
+            if (!res.ok) continue;
+            const ct = res.headers.get('content-type') || '';
+            // Guard against SPA HTML 404 fallback pages returning 200 OK
+            if (ct.includes('text/html')) continue;
+            const arrayBuf = await res.arrayBuffer();
+            if (arrayBuf.byteLength < 256) continue;
+            const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+            this.bufferCache.set(lineId, decoded);
+            return decoded;
+          } catch {
+            // Try next candidate in fallback chain
+          }
         }
-        const arrayBuf = await res.arrayBuffer();
-        if (arrayBuf.byteLength < 256) {
-          this.failedApiUntil.set(cacheKey, Date.now() + 15_000);
-          return null;
-        }
-        const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-        this.bufferCache.set(cacheKey, decoded);
-        this.failedApiUntil.delete(cacheKey);
-        return decoded;
-      } catch {
-        this.failedApiUntil.set(cacheKey, Date.now() + 15_000);
+        this.missingLines.add(lineId);
         return null;
       } finally {
-        this.inflight.delete(cacheKey);
+        this.inflight.delete(lineId);
       }
     })();
 
-    this.inflight.set(cacheKey, task);
+    this.inflight.set(lineId, task);
     return task;
   }
 
-  preloadLines(entries: Array<{ id: string; file: string }>, levelId: number, ctx: AudioContext): void {
-    for (const entry of entries) {
-      void this.getAudioBuffer(entry.id, entry.file, levelId, ctx);
+  preloadLines(lineIds: string[], ctx: AudioContext): void {
+    for (const id of lineIds) {
+      void this.getAudioBuffer(id, ctx);
     }
   }
 }
