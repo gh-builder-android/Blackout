@@ -1094,7 +1094,7 @@ export class LoadsheddingEngine {
       this.taskActive = false;
       this.clueGiven = true;
       if (this.mode === 'open_world') {
-        this.clueText = `${this.openWorldNames.sister} উত্তর-পশ্চিমের আলোকিত মোড়ে`;
+        this.clueText = formatCustomNames(this.activeMission.sisterHintBn, this.openWorldNames);
         this.battery = 100;
         this.audio.playChime('charge');
         this.audio.playDialogue(this.activeMission.doneLineId, (s) => this.setSubtitle(s), { interrupt: true });
@@ -1744,32 +1744,38 @@ export class LoadsheddingEngine {
     this.playerRig.rightArm.rotation.x = THREE.MathUtils.damp(this.playerRig.rightArm.rotation.x, rShoulderTarget, 11, dt);
     this.playerRig.rightElbow.rotation.x = THREE.MathUtils.damp(this.playerRig.rightElbow.rotation.x, rElbowTarget, 11, dt);
 
-    const bob = Math.abs(s) * (0.05 * walkBlend + 0.045 * runBlend);
-    const idleBreath = Math.sin(tNow * 2.1) * 0.012 * (1 - moveBlend);
-    this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, bob + idleBreath, 12, dt);
-    this.playerRig.chest.rotation.x = THREE.MathUtils.damp(
-      this.playerRig.chest.rotation.x,
-      -0.07 * walkBlend - 0.14 * runBlend + Math.sin(tNow * 2.1) * 0.015,
+    const bob = Math.abs(s) * (0.048 * walkBlend + 0.052 * runBlend);
+    const idleBreath = Math.sin(tNow * 2.0) * 0.015 * (1 - moveBlend);
+    this.playerRig.body.position.y = THREE.MathUtils.damp(this.playerRig.body.position.y, bob + idleBreath, 14, dt);
+    this.playerRig.body.rotation.z = THREE.MathUtils.damp(
+      this.playerRig.body.rotation.z,
+      -this.turnRate * 0.055 * (0.35 + 0.65 * moveBlend),
       9,
       dt
     );
-    this.playerRig.chest.rotation.y = THREE.MathUtils.damp(this.playerRig.chest.rotation.y, -s * 0.1 * moveBlend, 10, dt);
+    this.playerRig.chest.rotation.x = THREE.MathUtils.damp(
+      this.playerRig.chest.rotation.x,
+      -0.065 * walkBlend - 0.175 * runBlend + Math.sin(tNow * 2.0) * 0.018,
+      10,
+      dt
+    );
+    this.playerRig.chest.rotation.y = THREE.MathUtils.damp(this.playerRig.chest.rotation.y, -s * 0.115 * moveBlend, 11, dt);
     this.playerRig.chest.rotation.z = THREE.MathUtils.damp(
       this.playerRig.chest.rotation.z,
-      -this.turnRate * 0.075 * (0.4 + 0.6 * moveBlend),
-      8,
+      -this.turnRate * 0.085 * (0.4 + 0.6 * moveBlend) + Math.sin(tNow * 1.1) * 0.012 * (1 - moveBlend),
+      9,
       dt
     );
     this.playerRig.head.rotation.y = THREE.MathUtils.damp(
       this.playerRig.head.rotation.y,
-      this.turnRate * 0.24 + (1 - moveBlend) * Math.sin(tNow * 0.9) * 0.09,
-      8,
+      this.turnRate * 0.28 + (1 - moveBlend) * Math.sin(tNow * 0.85) * 0.11,
+      8.5,
       dt
     );
     this.playerRig.head.rotation.x = THREE.MathUtils.damp(
       this.playerRig.head.rotation.x,
-      0.04 * moveBlend + Math.sin(tNow * 1.4) * 0.025,
-      8,
+      0.035 * walkBlend + 0.09 * runBlend + Math.sin(tNow * 1.5) * 0.024,
+      9,
       dt
     );
 
@@ -1792,14 +1798,14 @@ export class LoadsheddingEngine {
     }
 
     if (this.cameraMode === 'third') {
-      const camDist = this.camera.aspect < 0.85 ? 5.25 : 4.6;
+      const camDist = (this.camera.aspect < 0.85 ? 5.25 : 4.6) + runBlend * 0.35;
       const camH = (this.camera.aspect < 0.85 ? 2.1 : 1.9) + this.camPitch * 2.3;
       const desiredX = this.playerX + Math.sin(this.camYaw) * camDist;
       const desiredZ = this.playerZ + Math.cos(this.camYaw) * camDist;
       const safe = this.computeSafeCameraPos(this.playerX, this.playerZ, desiredX, desiredZ);
       _camPos.set(safe.x + sx, camH + sy, safe.z);
-      this.camera.position.lerp(_camPos, 1 - Math.exp(-10.5 * dt));
-      _lookAtPos.set(this.playerX, 1.38, this.playerZ);
+      this.camera.position.lerp(_camPos, 1 - Math.exp(-8.8 * dt));
+      _lookAtPos.set(this.playerX, 1.38 + Math.abs(s) * 0.018 * moveBlend, this.playerZ);
       this.camera.lookAt(_lookAtPos);
     } else if (this.cameraMode === 'first') {
       const headBob = Math.abs(s) * 0.035 * moveBlend;

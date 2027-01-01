@@ -818,6 +818,42 @@
           "file": "ow_npc_guard.mp3"
         }
       ]
+    },
+    {
+      "packet": 14,
+      "title": "Open World — Mission 2",
+      "entries": [
+        {
+          "id": "ow_m2_intro",
+          "level": 1,
+          "file": "ow_m2_intro.mp3"
+        },
+        {
+          "id": "ow_m2_shop_task",
+          "level": 1,
+          "file": "ow_m2_shop_task.mp3"
+        },
+        {
+          "id": "ow_m2_item_found",
+          "level": 1,
+          "file": "ow_m2_item_found.mp3"
+        },
+        {
+          "id": "ow_m2_done",
+          "level": 1,
+          "file": "ow_m2_done.mp3"
+        },
+        {
+          "id": "ow_m2_sister_call",
+          "level": 1,
+          "file": "ow_m2_sister_call.mp3"
+        },
+        {
+          "id": "ow_m2_sister_found",
+          "level": 1,
+          "file": "ow_m2_sister_found.mp3"
+        }
+      ]
     }
   ]
 }

@@ -432,6 +432,56 @@ export const DIALOGUE_LINES: Record<string, DialogueLine> = {
     text: 'ভয় পেও না বাবা, আমি এই চত্বরটা পাহারা দিচ্ছি। তবে পাশের গলিতে কুকুরটা ঘুরছে, সাবধানে যেও।',
     emotion: 'গম্ভীর, আশ্বস্তকারী ও দায়িত্বশীল',
   },
+
+  // Open World — Mission 2 (Packet 14)
+  ow_m2_intro: {
+    id: 'ow_m2_intro',
+    file: 'ow_m2_intro.mp3',
+    speaker: 'brother',
+    speakerLabel: 'ভাই',
+    text: 'আজ আবার নতুন খোঁজ! পাড়ার ভেতরে হারিকেনের চাবি আর রিকশার বেলটা হারিয়ে গেছে। দুটো খুঁজে পেলেই বোনটাকে নিরাপদে পাব।',
+    emotion: 'সতর্ক, উৎসাহী ও মমতাময়',
+  },
+  ow_m2_shop_task: {
+    id: 'ow_m2_shop_task',
+    file: 'ow_m2_shop_task.mp3',
+    speaker: 'shopkeeper',
+    speakerLabel: 'চা-দোকানদার',
+    text: 'আসলে ভালোই করেছ বাবা! আজকে হারিকেনের চাবি আর রিকশার বেলটা খুঁজে নিয়ে এসো, তারপর বলে দেব বোনটা কোন দিকে গেছে।',
+    emotion: 'আন্তরিক ও স্নেহপূর্ণ',
+  },
+  ow_m2_item_found: {
+    id: 'ow_m2_item_found',
+    file: 'ow_m2_item_found.mp3',
+    speaker: 'brother',
+    speakerLabel: 'ভাই',
+    text: 'দারুণ! একটা পেয়ে গেছি, এবার পরের জিনিসটা খুঁজে চায়ের দোকানে ফিরে যাই।',
+    emotion: 'আনন্দিত ও আশাবাদী',
+  },
+  ow_m2_done: {
+    id: 'ow_m2_done',
+    file: 'ow_m2_done.mp3',
+    speaker: 'shopkeeper',
+    speakerLabel: 'চা-দোকানদার',
+    text: 'আলহামদুলিল্লাহ, দুটোই পেয়ে গেছ! দক্ষিণ-পূর্বের নিচু গলিটায় ছোট বোনটা অপেক্ষা করছে, তাড়াতাড়ি যাও বাবা।',
+    emotion: 'কৃতজ্ঞ, খুশি ও উষ্ণ',
+  },
+  ow_m2_sister_call: {
+    id: 'ow_m2_sister_call',
+    file: 'ow_m2_sister_call.mp3',
+    speaker: 'sister',
+    speakerLabel: 'ছোট বোন',
+    text: 'ভাইয়া, আমি দক্ষিণ-পূর্বের গলিটায় দাঁড়িয়ে আছি... রিকশার বেলটা বাজিয়ে এদিকে আসো না!',
+    emotion: 'মিষ্টি, একটু উদ্বিগ্ন ও ডাকছে',
+  },
+  ow_m2_sister_found: {
+    id: 'ow_m2_sister_found',
+    file: 'ow_m2_sister_found.mp3',
+    speaker: 'sister',
+    speakerLabel: 'ছোট বোন',
+    text: 'ভাইয়া! বেল শুনেই বুঝেছিলাম তুমি এসে গেছ! চলো এবার পুরো পাড়া ঘুরে আসি!',
+    emotion: 'খুব খুশি ও প্রাণবন্ত',
+  },
 };
 
 export const SISTER_CALL_IDS = ['sis_call_1', 'sis_call_2', 'sis_call_3'] as const;

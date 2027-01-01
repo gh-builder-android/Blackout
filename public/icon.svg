@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="46%" r="65%">
+      <stop offset="0%" stop-color="#261d12" />
+      <stop offset="55%" stop-color="#0f1526" />
+      <stop offset="100%" stop-color="#060911" />
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffe7a0" stop-opacity="0.95" />
+      <stop offset="35%" stop-color="#f09c32" stop-opacity="0.55" />
+      <stop offset="70%" stop-color="#d46b1a" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#d46b1a" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="glass" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#fff4c4" />
+      <stop offset="55%" stop-color="#f7b24a" />
+      <stop offset="100%" stop-color="#c96b18" />
+    </linearGradient>
+    <linearGradient id="metal" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2e2720" />
+      <stop offset="50%" stop-color="#5c4b36" />
+      <stop offset="100%" stop-color="#262018" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <circle cx="256" cy="252" r="180" fill="url(#glow)" />
+  <!-- Hurricane lantern handle -->
+  <path d="M188 168 C188 94, 324 94, 324 168" fill="none" stroke="#8a7253" stroke-width="14" stroke-linecap="round" />
+  <!-- Top hood -->
+  <rect x="206" y="148" width="100" height="24" rx="10" fill="url(#metal)" stroke="#9e825a" stroke-width="3" />
+  <rect x="182" y="168" width="148" height="22" rx="8" fill="url(#metal)" stroke="#b39264" stroke-width="3" />
+  <!-- Side support tubes -->
+  <path d="M196 190 C156 235, 156 300, 194 344" fill="none" stroke="#6d5940" stroke-width="14" stroke-linecap="round" />
+  <path d="M316 190 C356 235, 356 300, 318 344" fill="none" stroke="#6d5940" stroke-width="14" stroke-linecap="round" />
+  <!-- Glowing glass globe -->
+  <ellipse cx="256" cy="264" rx="70" ry="78" fill="url(#glass)" stroke="#ffe5a3" stroke-width="4" />
+  <!-- Inner warm flame -->
+  <path d="M256 218 C278 250, 286 286, 256 304 C226 286, 234 250, 256 218 Z" fill="#fff9df" opacity="0.96" />
+  <path d="M256 244 C268 262, 270 282, 256 294 C242 282, 244 262, 256 244 Z" fill="#ffb84d" opacity="0.7" />
+  <!-- Base fuel tank -->
+  <rect x="176" y="336" width="160" height="26" rx="10" fill="url(#metal)" stroke="#b39264" stroke-width="3" />
+  <path d="M164 362 L348 362 L362 404 C362 414, 354 420, 344 420 L168 420 C158 420, 150 414, 150 404 Z" fill="url(#metal)" stroke="#8e734e" stroke-width="3" />
+</svg>

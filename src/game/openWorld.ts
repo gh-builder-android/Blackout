@@ -49,8 +49,9 @@ export interface OpenWorldMissionDef {
   itemFoundLineId: string;
   sisterCallLineId: string;
   sisterFoundLineId: string;
-  items: Array<{ id: string; kind: 'ribbon' | 'tea_tin'; labelBn: string; r: number; c: number }>;
+  items: Array<{ id: string; kind: 'ribbon' | 'tea_tin' | 'key' | 'bell'; labelBn: string; r: number; c: number }>;
   sisterSpot: { r: number; c: number };
+  sisterHintBn: string;
 }
 
 // Extensible Open World Mission Registry — add Mission 2, Mission 3, etc. right here later!
@@ -71,6 +72,25 @@ export const OPEN_WORLD_MISSIONS: OpenWorldMissionDef[] = [
       { id: 'ow_m1_tea_tin', kind: 'tea_tin', labelBn: 'চায়ের কৌটা', r: 17, c: 4 },
     ],
     sisterSpot: { r: 2, c: 3 },
+    sisterHintBn: '{sis} উত্তর-পশ্চিমের আলোকিত মোড়ে',
+  },
+  {
+    id: 'ow_mission_2',
+    order: 2,
+    titleBn: 'মিশন ২ · হারিকেনের চাবি ও রিকশার বেল',
+    summaryBn: 'হারিকেনের চাবি ও রিকশার বেল খুঁজে চায়ের দোকানে দাও, তারপর {sis}কে দক্ষিণ-পূর্ব গলি থেকে নিয়ে এসো।',
+    introLineId: 'ow_m2_intro',
+    shopTaskLineId: 'ow_m2_shop_task',
+    doneLineId: 'ow_m2_done',
+    itemFoundLineId: 'ow_m2_item_found',
+    sisterCallLineId: 'ow_m2_sister_call',
+    sisterFoundLineId: 'ow_m2_sister_found',
+    items: [
+      { id: 'ow_m2_key', kind: 'key', labelBn: 'হারিকেনের চাবি', r: 18, c: 10 },
+      { id: 'ow_m2_bell', kind: 'bell', labelBn: 'রিকশার বেল', r: 4, c: 9 },
+    ],
+    sisterSpot: { r: 18, c: 17 },
+    sisterHintBn: '{sis} দক্ষিণ-পূর্বের নিচু গলিতে',
   },
 ];
 

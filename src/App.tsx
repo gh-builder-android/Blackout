@@ -4,12 +4,15 @@ import {
   CheckCircle2,
   CloudRain,
   Compass,
+  Download,
   Flame,
   Flashlight,
   FlashlightOff,
   Footprints,
   Lock,
   Map as MapIcon,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
@@ -24,6 +27,7 @@ import {
 import { siblingsFor } from './game/names';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { MiniRadar } from './components/MiniRadar';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { LEVEL_CONFIGS } from './game/levels';
 import { CAMERA_LABELS_BN, HudSnapshot, LoadsheddingEngine } from './game/LoadsheddingEngine';
 import {
@@ -124,13 +128,18 @@ function instantTouch(action: () => void) {
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
+  const swipeLayerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<LoadsheddingEngine | null>(null);
-  const swipePointerIdRef = useRef<number | null>(null);
+  const lookTouchIdRef = useRef<number | null>(null);
+  const lookMouseActiveRef = useRef<boolean>(false);
   const swipeLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bootPhase, setBootPhase] = useState<'loading' | 'fading' | 'done'>('loading');
   const [broInput, setBroInput] = useState(() => loadOpenWorldNames().brother);
   const [sisInput, setSisInput] = useState(() => loadOpenWorldNames().sister);
+  const [selectedMissionId, setSelectedMissionId] = useState<string>(OPEN_WORLD_MISSIONS[0].id);
+  const pwa = usePWAInstall();
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -138,33 +147,108 @@ export default function App() {
       setHud(snap);
     });
     engineRef.current = engine;
+    const fadeTimer = window.setTimeout(() => setBootPhase('fading'), 950);
+    const doneTimer = window.setTimeout(() => setBootPhase('done'), 1450);
     return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(doneTimer);
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  // Free-Fire-style independent right-hand camera swipe (works simultaneously with left-hand joystick)
-  const handleSwipeDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (hud.phase !== 'playing') return;
-    if (swipePointerIdRef.current !== null) return;
-    swipePointerIdRef.current = e.pointerId;
-    swipeLastRef.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
+  // Independent native multi-touch camera look (tracked by touch.identifier so left-thumb joystick & buttons never interrupt)
+  useEffect(() => {
+    if (hud.phase !== 'playing') {
+      lookTouchIdRef.current = null;
+      lookMouseActiveRef.current = false;
+      return;
+    }
+    const el = swipeLayerRef.current;
+    if (!el) return;
 
-  const handleSwipeMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (swipePointerIdRef.current !== e.pointerId) return;
-    const dx = e.clientX - swipeLastRef.current.x;
-    const dy = e.clientY - swipeLastRef.current.y;
-    swipeLastRef.current = { x: e.clientX, y: e.clientY };
-    engineRef.current?.rotateCamera(dx * 0.0074, dy * 0.0036);
-  };
+    const findTouch = (list: TouchList, id: number): Touch | null => {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].identifier === id) return list[i];
+      }
+      return null;
+    };
 
-  const handleSwipeUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (swipePointerIdRef.current !== e.pointerId) return;
-    swipePointerIdRef.current = null;
-  };
+    const resetLook = () => {
+      lookTouchIdRef.current = null;
+      lookMouseActiveRef.current = false;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (lookTouchIdRef.current !== null) return;
+      const touch = e.changedTouches[0];
+      if (!touch) return;
+      e.preventDefault();
+      lookTouchIdRef.current = touch.identifier;
+      swipeLastRef.current = { x: touch.clientX, y: touch.clientY };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (lookTouchIdRef.current === null) return;
+      const touch = findTouch(e.touches, lookTouchIdRef.current);
+      if (!touch) return;
+      e.preventDefault();
+      const dx = touch.clientX - swipeLastRef.current.x;
+      const dy = touch.clientY - swipeLastRef.current.y;
+      swipeLastRef.current = { x: touch.clientX, y: touch.clientY };
+      engineRef.current?.rotateCamera(dx * 0.0076, dy * 0.0038);
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (lookTouchIdRef.current === null) return;
+      if (!findTouch(e.changedTouches, lookTouchIdRef.current)) return;
+      resetLook();
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || lookTouchIdRef.current !== null) return;
+      lookMouseActiveRef.current = true;
+      swipeLastRef.current = { x: e.clientX, y: e.clientY };
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!lookMouseActiveRef.current) return;
+      const dx = e.clientX - swipeLastRef.current.x;
+      const dy = e.clientY - swipeLastRef.current.y;
+      swipeLastRef.current = { x: e.clientX, y: e.clientY };
+      engineRef.current?.rotateCamera(dx * 0.0068, dy * 0.0034);
+    };
+
+    const onMouseUp = () => {
+      lookMouseActiveRef.current = false;
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) resetLook();
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: false });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: false });
+    el.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', resetLook);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('blur', resetLook);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [hud.phase]);
 
   const isOpenWorld = hud.mode === 'open_world';
   const storySiblings = siblingsFor(hud.levelId);
@@ -174,10 +258,9 @@ export default function App() {
   const isLowBattery = batteryPct <= 5;
   const batteryColor = isLowBattery ? '#ef5350' : batteryPct <= 11 ? '#f5a623' : '#f2c96b';
   const hasCandleOption = hud.candlesCount > 0 || hud.candleSecondsLeft > 0 || hud.candleActive;
-  const mission1 = OPEN_WORLD_MISSIONS[0];
 
   const handleEnterOpenWorld = () => {
-    engineRef.current?.startOpenWorld(broInput, sisInput, mission1.id);
+    engineRef.current?.startOpenWorld(broInput, sisInput, selectedMissionId);
   };
 
   return (
@@ -195,13 +278,7 @@ export default function App() {
 
       {/* Free-Fire-style independent camera look swipe layer */}
       {hud.phase === 'playing' && (
-        <div
-          onPointerDown={handleSwipeDown}
-          onPointerMove={handleSwipeMove}
-          onPointerUp={handleSwipeUp}
-          onPointerCancel={handleSwipeUp}
-          className="touch-none absolute inset-0 z-10"
-        />
+        <div ref={swipeLayerRef} className="touch-none absolute inset-0 z-10" />
       )}
 
       {/* TITLE SCREEN */}
@@ -268,7 +345,7 @@ export default function App() {
       {/* LEVEL SELECT (1..10 Progressive Unlocks + Playable Open World Card) */}
       {hud.phase === 'level_select' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060911]/86 backdrop-blur-[2px] p-2.5 sm:p-5 safe-top safe-bottom safe-left safe-right">
-          <div className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#f2c16b]/32 bg-[#0d1320]/95 p-3 sm:p-5 shadow-[0_18px_50px_rgba(0,0,0,0.75)]">
+          <div className="modal-enter flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#f2c16b]/32 bg-[#0d1320]/95 p-3 sm:p-5 shadow-[0_18px_50px_rgba(0,0,0,0.75)]">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
                 <h2 className="text-lg sm:text-2xl font-bold text-[#fff1cc] leading-tight">
@@ -387,7 +464,7 @@ export default function App() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm sm:text-base font-bold text-[#e6fff2]">ওপেন ওয়ার্ল্ড</span>
                       <span className="rounded-md border border-[#72e6ac]/50 bg-[#1a4734] px-1.5 py-0.5 text-[10px] font-bold text-[#9cf7c8]">
-                        নতুন · মিশন ১
+                        মিশন ১–২
                       </span>
                     </div>
                     <p className="text-[10px] sm:text-xs text-[#c7dcd1] leading-snug">
@@ -416,7 +493,7 @@ export default function App() {
       {/* OPEN WORLD CUSTOM NAME & MISSION SETUP */}
       {hud.phase === 'open_world_setup' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060911]/88 backdrop-blur-[3px] p-3 sm:p-5 safe-top safe-bottom">
-          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#6fe0a6]/45 bg-[#0d161d]/96 p-4 sm:p-6 shadow-2xl">
+          <div className="modal-enter max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#6fe0a6]/45 bg-[#0d161d]/96 p-4 sm:p-6 shadow-2xl">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <MapIcon className="h-5 w-5 text-[#75ebaf]" />
@@ -463,23 +540,42 @@ export default function App() {
                 />
               </div>
 
-              <div className="rounded-xl border border-[#f2c16b]/35 bg-[#121a26] p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#ffe3a0]">{mission1.titleBn}</span>
-                  <span className="rounded-md bg-[#1d4b37] px-1.5 py-0.5 text-[10px] font-bold text-[#9cf7c8]">
-                    Active
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-[#cfd6e2]">
-                  {formatCustomNames(mission1.summaryBn, {
-                    brother: broInput.trim() || DEFAULT_OW_NAMES.brother,
-                    sister: sisInput.trim() || DEFAULT_OW_NAMES.sister,
-                  })}
-                </p>
-                <div className="mt-2 flex items-center gap-1.5 text-[10px] text-[#9aa6b8]">
-                  <Lock className="h-3 w-3" />
-                  <span>মিশন ২ ও আরও মিশন পরের আপডেটে যুক্ত হবে</span>
-                </div>
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-semibold text-[#cbe5d8]">মিশন বেছে নাও</span>
+                {OPEN_WORLD_MISSIONS.map((m) => {
+                  const selected = selectedMissionId === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedMissionId(m.id)}
+                      className={`w-full cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                        selected
+                          ? 'border-[#72e6ac] bg-[#143028]/90 shadow-[0_0_18px_rgba(111,224,166,0.16)]'
+                          : 'border-[#f2c16b]/25 bg-[#121a26] hover:border-[#f2c16b]/55'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-bold ${selected ? 'text-[#e8fff3]' : 'text-[#ffe3a0]'}`}>
+                          {m.titleBn}
+                        </span>
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                            selected ? 'bg-[#46b981] text-[#06180f]' : 'bg-[#1f293b] text-[#b4bfd1]'
+                          }`}
+                        >
+                          {selected ? 'নির্বাচিত' : `মিশন ${formatBanglaNumber(m.order)}`}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#cfd6e2]">
+                        {formatCustomNames(m.summaryBn, {
+                          brother: broInput.trim() || DEFAULT_OW_NAMES.brother,
+                          sister: sisInput.trim() || DEFAULT_OW_NAMES.sister,
+                        })}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="mt-1 flex gap-2">
@@ -721,7 +817,7 @@ export default function App() {
       {/* PAUSE MODAL */}
       {hud.phase === 'paused' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#05080f]/82 backdrop-blur-[2px] p-3 sm:p-5 safe-top safe-bottom">
-          <div className="max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#f2c16b]/35 bg-[#0e1422]/96 p-4 sm:p-6 text-center shadow-2xl">
+          <div className="modal-enter max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#f2c16b]/35 bg-[#0e1422]/96 p-4 sm:p-6 text-center shadow-2xl">
             <h2 className="text-xl sm:text-2xl font-bold text-[#fff1cc]">খেলা থামানো হয়েছে</h2>
             <p className="mt-1 text-xs text-[#cbbda4]">
               {isOpenWorld ? `${bro} ও ${sis} · ওপেন ওয়ার্ল্ড` : hud.levelTitleBn}
@@ -767,7 +863,7 @@ export default function App() {
       {/* SETTINGS MODAL */}
       {settingsOpen && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04060c]/86 backdrop-blur-[2px] p-3 sm:p-5 safe-top safe-bottom">
-          <div className="max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#f2c16b]/40 bg-[#0e1422] p-4 sm:p-5 shadow-2xl">
+          <div className="modal-enter max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#f2c16b]/40 bg-[#0e1422] p-4 sm:p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-lg sm:text-xl font-bold text-[#fff1cc]">সেটিংস</h2>
               <button
@@ -853,6 +949,53 @@ export default function App() {
                   })}
                 </div>
               </div>
+
+              {/* App Install (PWA) & Fullscreen controls */}
+              <div className="border-t border-[#f2c16b]/18 pt-3 flex flex-col gap-2">
+                {pwa.canFullscreen && (
+                  <button
+                    type="button"
+                    onClick={() => void pwa.toggleFullscreen()}
+                    className="flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#f2c16b]/35 bg-[#151e30] px-3 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b] active:scale-[0.98]"
+                  >
+                    {pwa.isFullscreen ? (
+                      <>
+                        <Minimize2 className="h-4 w-4 text-[#f2c96b]" />
+                        <span>ফুলস্ক্রিন বন্ধ করো</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="h-4 w-4 text-[#f2c96b]" />
+                        <span>ফুলস্ক্রিনে খেলো (URL বার লুকাও)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {pwa.isInstallable && !pwa.isInstalled && (
+                  <button
+                    type="button"
+                    onClick={() => void pwa.install()}
+                    className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#46b981] px-3 text-xs sm:text-sm font-bold text-[#06180f] shadow hover:bg-[#57cb92] active:scale-[0.98]"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>অ্যাপ ইনস্টল করো</span>
+                  </button>
+                )}
+
+                {pwa.isIOS && !pwa.isInstalled && (
+                  <div className="rounded-xl border border-[#f2c16b]/25 bg-[#111928] px-3 py-2 text-[11px] leading-relaxed text-[#d9cfb8]">
+                    আইফোনে অ্যাপ হিসেবে রাখতে Safari-তে <strong className="text-[#ffe3a0]">Share</strong> চেপে <strong className="text-[#ffe3a0]">Add to Home Screen</strong> নির্বাচন করো।
+                  </div>
+                )}
+
+                {pwa.isInstalled && (
+                  <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[#63d49b]/40 bg-[#10241b] px-3 py-2 text-xs font-semibold text-[#8cf0bc]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>অ্যাপ ইনস্টল করা আছে</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             <button
@@ -866,10 +1009,10 @@ export default function App() {
         </div>
       )}
 
-      {/* VICTORY MODAL (Story & Open World Mission 1 with Free Roam continuation) */}
+      {/* VICTORY MODAL (Story & Open World with Free Roam continuation) */}
       {hud.phase === 'victory' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#090704]/68 backdrop-blur-[2px] p-3 sm:p-5 safe-top safe-bottom">
-          <div className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#ffd780]/55 bg-[#14100a]/96 p-4 sm:p-6 text-center shadow-2xl">
+          <div className="modal-enter max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#ffd780]/55 bg-[#14100a]/96 p-4 sm:p-6 text-center shadow-2xl">
             <div className="mb-1.5">
               <StarRow count={hud.earnedStars || 1} size="lg" />
             </div>
@@ -882,7 +1025,7 @@ export default function App() {
             </h2>
             <p className="mt-1.5 text-xs sm:text-sm text-[#e8dcc2]">
               {isOpenWorld
-                ? `${bro} মিশন ১ সম্পন্ন করেছে! এখন চাইলে ${sis}-এর সাথে পুরো পাড়ায় স্বাধীনভাবে ঘুরে দেখতে পারো।`
+                ? `${bro} "${hud.owMissionTitleBn}" সম্পন্ন করেছে! এখন চাইলে ${sis}-এর সাথে পুরো পাড়ায় স্বাধীনভাবে ঘুরে দেখতে পারো।`
                 : hud.levelId === 10
                   ? 'লোডশেডিংয়ের সব ১০টি লেভেল জিতে সব ছোট বোনকে নিরাপদে বাড়ি ফিরিয়ে এনেছ।'
                   : hud.unlockedNextLevel
@@ -942,7 +1085,7 @@ export default function App() {
       {/* GAME OVER MODAL */}
       {hud.phase === 'gameover' && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#04060c]/88 backdrop-blur-[2px] p-3 sm:p-5 safe-top safe-bottom">
-          <div className="max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#e0635a]/45 bg-[#121015]/96 p-4 sm:p-6 text-center shadow-2xl">
+          <div className="modal-enter max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[#e0635a]/45 bg-[#121015]/96 p-4 sm:p-6 text-center shadow-2xl">
             <h2 className="text-xl sm:text-2xl font-bold text-[#ff9c94]">
               {hud.gameOverReason === 'timeout' ? 'সময় শেষ হয়ে গেছে' : 'ফোনের চার্জ শেষ হয়ে গেছে'}
             </h2>
@@ -966,6 +1109,33 @@ export default function App() {
               >
                 Levels
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SLEEK BOOT LOADING SCREEN */}
+      {bootPhase !== 'done' && (
+        <div
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060912] px-6 transition-opacity duration-500 ease-out ${
+            bootPhase === 'fading' ? 'pointer-events-none opacity-0' : 'opacity-100'
+          }`}
+          aria-live="polite"
+        >
+          <div className="relative flex flex-col items-center">
+            <img
+              src="./pwa-192x192.png"
+              alt="লোডশেডিং"
+              className="lantern-glow-pulse h-24 w-24 sm:h-28 sm:w-28 rounded-3xl object-contain"
+            />
+            <h1 className="mt-5 text-3xl sm:text-4xl font-bold tracking-wide text-[#fff4d6]">
+              লোডশেডিং
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-[#cbbda4]">
+              রাতের পাড়া তৈরি হচ্ছে...
+            </p>
+            <div className="mt-5 h-1.5 w-44 sm:w-52 overflow-hidden rounded-full bg-[#1a2233]">
+              <div className="splash-bar-sweep h-full w-2/5 rounded-full bg-gradient-to-r from-[#d98a2b] via-[#ffd780] to-[#d98a2b]" />
             </div>
           </div>
         </div>

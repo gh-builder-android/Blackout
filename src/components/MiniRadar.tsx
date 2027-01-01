@@ -27,6 +27,13 @@ export const MiniRadar: React.FC<MiniRadarProps> = ({ playerYaw, markers, maxRan
         <circle cx={center} cy={center} r={radius * 0.55} fill="none" stroke="rgba(242,193,107,0.12)" strokeWidth="0.8" />
         <line x1={center} y1={center - radius} x2={center} y2={center + radius} stroke="rgba(242,193,107,0.1)" strokeWidth="0.7" />
         <line x1={center - radius} y1={center} x2={center + radius} y2={center} stroke="rgba(242,193,107,0.1)" strokeWidth="0.7" />
+        <g className="radar-sweep">
+          <path
+            d={`M ${center} ${center} L ${center} ${center - radius} A ${radius} ${radius} 0 0 1 ${center + radius * 0.65} ${center - radius * 0.76} Z`}
+            fill="rgba(115, 232, 173, 0.14)"
+          />
+          <line x1={center} y1={center} x2={center} y2={center - radius} stroke="rgba(115, 232, 173, 0.45)" strokeWidth="0.9" />
+        </g>
 
         {markers.map((m) => {
           const rx = m.dx * cos - m.dz * sin;
