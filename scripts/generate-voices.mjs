@@ -60,12 +60,32 @@ if (process.argv.includes('--status')) {
 }
 
 let target = null;
-if (requestedRaw === 'auto' || requestedRaw === '') {
+const isAllMode = requestedRaw === 'all';
+if (isAllMode) {
+  const seen = new Set();
+  const allEntries = [];
+  for (const p of packets) {
+    for (const e of p.entries) {
+      if (seen.has(e.file)) continue;
+      seen.add(e.file);
+      allEntries.push(e);
+    }
+  }
+  const allMissing = allEntries.filter((e) => !isAlreadySaved(path.join('public/voice', e.file)));
+  target = {
+    packet: 'all',
+    title: `All packets (1-${packets.length})`,
+    entries: allEntries,
+    total: allEntries.length,
+    saved: allEntries.length - allMissing.length,
+    missing: allMissing,
+  };
+} else if (requestedRaw === 'auto' || requestedRaw === '') {
   target = packetStatus.find((p) => p.missing.length > 0) || null;
 } else {
   const num = Number(requestedRaw);
   if (!Number.isInteger(num) || num < 1) {
-    console.error(`Invalid VOICE_PACKET value: "${requestedRaw}". Use "auto" or a packet number.`);
+    console.error(`Invalid VOICE_PACKET value: "${requestedRaw}". Use "all", "auto", or a packet number.`);
     process.exit(1);
   }
   target = packetStatus.find((p) => p.packet === num) || null;
@@ -175,7 +195,7 @@ console.log(
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const REQUEST_GAP_MS = Math.max(1500, Number(process.env.VOICE_GAP_MS) || 21000);
-const EDGE_GAP_MS = 1200;
+const EDGE_GAP_MS = isAllMode ? 650 : 1200;
 
 async function generateWithGemini(line, out) {
   if (!audioAi) return { ok: false, fatal: true, reason: 'Gemini client unavailable' };
@@ -342,17 +362,28 @@ for (let i = 0; i < target.missing.length; i++) {
   }
 
   if (!saved && edgeAvailable && providerMode !== 'gemini') {
-    const res = generateWithEdge(line, out);
-    if (res.ok) {
-      madeEdge++;
-      failed = 0;
-      saved = true;
-      usedEdge = true;
-      console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${res.label})`);
-    } else {
-      console.error(`edge-tts failed (${entry.file}): ${res.reason}`);
-      stopReason = `${entry.file}: ${res.reason}`;
-      if (++failed >= 4) break;
+    let lastEdgeReason = '';
+    for (let attempt = 1; attempt <= 2 && !saved; attempt++) {
+      const res = generateWithEdge(line, out);
+      if (res.ok) {
+        madeEdge++;
+        failed = 0;
+        saved = true;
+        usedEdge = true;
+        console.log(`[${madeGemini + madeEdge}/${target.missing.length}] সেভ হয়েছে: ${entry.file} (${line.speaker} / ${res.label})`);
+      } else {
+        lastEdgeReason = res.reason;
+        if (attempt < 2) {
+          await sleep(1800);
+        }
+      }
+    }
+    if (!saved) {
+      console.error(`edge-tts failed (${entry.file}): ${lastEdgeReason}`);
+      stopReason = `${entry.file}: ${lastEdgeReason}`;
+      failed++;
+      // In 'all' mode, keep trying remaining files unless many fail consecutively
+      if (failed >= (isAllMode ? 8 : 4)) break;
     }
   }
 

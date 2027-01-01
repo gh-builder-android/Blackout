@@ -1,0 +1,68 @@
+name: Generate All Missing Voices (Edge Free)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 'generate-voice'
+  cancel-in-progress: false
+
+jobs:
+  generate-all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup free Microsoft Edge Neural TTS (bn-BD)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/edge-tts-venv"
+          "$RUNNER_TEMP/edge-tts-venv/bin/pip" install -q --upgrade edge-tts
+          echo "EDGE_TTS_BIN=$RUNNER_TEMP/edge-tts-venv/bin/edge-tts" >> "$GITHUB_ENV"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci || npm install --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Show current voice packet status
+        run: npx tsx scripts/generate-voices.mjs --status
+
+      - name: Generate ALL missing Bangla voices with Microsoft Edge Neural TTS
+        env:
+          VOICE_PACKET: all
+          VOICE_PROVIDER: edge
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          npx tsx scripts/generate-voices.mjs
+
+      - name: Show updated voice packet status
+        run: npx tsx scripts/generate-voices.mjs --status
+
+      - name: Commit & save all newly generated voices to repo
+        run: |
+          git add public/voice
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "voice: generate all missing MP3s with Edge Neural bn-BD (run #${{ github.run_number }})"
+            git pull --rebase origin main || true
+            git push
+          else
+            echo "All voice MP3 files are already saved in the repository."
+          fi
