@@ -1,22 +1,103 @@
-// Generates expressive, natural Bangladeshi Bengali MP3 voiceovers once using Gemini 3.8 TTS.
-// Existing valid MP3 files in public/voice/ are skipped permanently so the API is never called twice for the same line.
-// Usage: GEMINI_API_KEY=... npx tsx scripts/generate-voices.mjs
+// Packet-based Gemini 3.8 TTS generator for natural Bangladeshi Bengali voiceovers.
+// - Reads scripts/voice-packets.json so every packet stays fixed and future missions simply append new packets.
+// - Skips any MP3 already saved in public/voice/ so the API is never called twice for the same voice line.
+// - Supports VOICE_PACKET=auto (default: picks the lowest packet with missing files) or VOICE_PACKET=<number>.
+// Usage: GEMINI_API_KEY=... VOICE_PACKET=auto npx tsx scripts/generate-voices.mjs
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
-import { DIALOGUE_LINES } from '../src/game/dialogue.ts';
 import { resolveLine } from '../src/game/voiceLine.ts';
+
+const manifest = JSON.parse(readFileSync('scripts/voice-packets.json', 'utf8'));
+const packets = manifest.packets || [];
+
+function isAlreadySaved(filePath) {
+  try {
+    return existsSync(filePath) && statSync(filePath).size > 1024;
+  } catch {
+    return false;
+  }
+}
+
+function writeSummary(lines) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  try {
+    appendFileSync(summaryPath, lines.join('\n') + '\n');
+  } catch {
+    // ignore summary write errors
+  }
+}
+
+// Compute status of every packet
+const packetStatus = packets.map((p) => {
+  const missing = p.entries.filter((e) => !isAlreadySaved(path.join('public/voice', e.file)));
+  return {
+    ...p,
+    total: p.entries.length,
+    saved: p.entries.length - missing.length,
+    missing,
+  };
+});
+
+const requestedRaw = (process.env.VOICE_PACKET || 'auto').trim().toLowerCase();
+const runNumber = process.env.GITHUB_RUN_NUMBER || 'local';
+
+// Dry-run list mode
+if (process.argv.includes('--status')) {
+  console.log('=== Voice Packet Status ===');
+  for (const p of packetStatus) {
+    console.log(
+      `Packet ${p.packet}: ${p.saved}/${p.total} saved (${p.missing.length} missing) — ${p.title}`
+    );
+  }
+  process.exit(0);
+}
+
+let target = null;
+if (requestedRaw === 'auto' || requestedRaw === '') {
+  target = packetStatus.find((p) => p.missing.length > 0) || null;
+} else {
+  const num = Number(requestedRaw);
+  if (!Number.isInteger(num) || num < 1) {
+    console.error(`Invalid VOICE_PACKET value: "${requestedRaw}". Use "auto" or a packet number.`);
+    process.exit(1);
+  }
+  target = packetStatus.find((p) => p.packet === num) || null;
+  if (!target) {
+    console.error(`Packet ${num} not found in scripts/voice-packets.json.`);
+    process.exit(1);
+  }
+}
+
+if (!target) {
+  console.log('সবগুলো ভয়েস প্যাকেট আগেই সম্পূর্ণ তৈরি ও রিপোতে সেভ করা আছে!');
+  writeSummary([
+    `### Generate Voice — Run #${runNumber}`,
+    'সবগুলো ভয়েস প্যাকেট আগে থেকেই `public/voice/`-এ সেভ করা আছে। কোনো API কল হয়নি।',
+  ]);
+  process.exit(0);
+}
+
+if (target.missing.length === 0) {
+  console.log(`প্যাকেট ${target.packet} (${target.title}) আগেই সম্পূর্ণ সেভ করা আছে! কোনো API কল হয়নি।`);
+  writeSummary([
+    `### Generate Voice — Run #${runNumber}`,
+    `- **Packet ${target.packet}** (${target.title}) আগেই সম্পন্ন (${target.saved}/${target.total})।`,
+  ]);
+  process.exit(0);
+}
 
 const KEY = process.env.GEMINI_API_KEY;
 if (!KEY) {
-  console.log('GEMINI_API_KEY নেই, নতুন ভয়েস বানানো বাদ দেওয়া হলো (আগের MP3 ফাইলগুলো ব্যবহার হবে)।');
+  console.log(`GEMINI_API_KEY নেই। Packet ${target.packet} (${target.missing.length} missing) বানানো বাদ দেওয়া হলো।`);
   process.exit(0);
 }
 
 const MODEL = process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
 
-// Distinct, consistent natural voices for every character across all 10 levels
+// Distinct, consistent natural voices for every character
 const VOICES = {
   brother: 'Iapetus',
   sister: 'Leda',
@@ -51,38 +132,25 @@ const audioAi = new GoogleGenAI({
   },
 });
 
-const jobs = new Map();
-for (let level = 1; level <= 10; level++) {
-  for (const id of Object.keys(DIALOGUE_LINES)) {
-    const intro = id.match(/^lvl_(\d+)_/);
-    if (intro && Number(intro[1]) !== level) continue;
-    const line = resolveLine(id, level);
-    if (line && !jobs.has(line.file)) jobs.set(line.file, line);
-  }
-}
-
-function isAlreadySaved(filePath) {
-  try {
-    return existsSync(filePath) && statSync(filePath).size > 1024;
-  } catch {
-    return false;
-  }
-}
-
-const pending = [...jobs.entries()].filter(([file]) => !isAlreadySaved(path.join('public/voice', file)));
-if (pending.length === 0) {
-  console.log('সব ভয়েস MP3 আগেই রিপোতে সেভ করা আছে! কোনো API কল করা হয়নি।');
-  process.exit(0);
-}
-
-console.log(`মোট ভয়েস: ${jobs.size}টা, আগে সেভ আছে: ${jobs.size - pending.length}টা, নতুন বানাতে হবে: ${pending.length}টা`);
+console.log(
+  `Build #${runNumber} → Packet ${target.packet}/${packets.length}: "${target.title}" | আগে সেভ: ${target.saved}/${target.total} | নতুন বানাতে হবে: ${target.missing.length}`
+);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let made = 0;
 let failed = 0;
+let hitQuota = false;
 
-for (const [file, line] of pending) {
-  const out = path.join('public/voice', file);
+for (const entry of target.missing) {
+  const out = path.join('public/voice', entry.file);
+  if (isAlreadySaved(out)) continue;
+
+  const line = resolveLine(entry.id, entry.level);
+  if (!line) {
+    console.error(`সংলাপ পাওয়া যায়নি: ${entry.id} (level ${entry.level})`);
+    continue;
+  }
+
   const voiceName = VOICES[line.speaker] || 'Iapetus';
   const actingStyle = `${CHARACTER_DIRECTION[line.speaker] || CHARACTER_DIRECTION.brother} Current emotion: ${line.emotion}. Speak ONLY the Bengali dialogue naturally as a real human.`;
 
@@ -115,7 +183,7 @@ for (const [file, line] of pending) {
 
     const audio = interaction.output_audio;
     if (!audio?.data) {
-      console.error(`${file}: অডিও ডেটা আসেনি`);
+      console.error(`${entry.file}: অডিও ডেটা আসেনি`);
       if (++failed >= 4) break;
       continue;
     }
@@ -144,7 +212,7 @@ for (const [file, line] of pending) {
     rmSync(tmp, { force: true });
 
     if (!isAlreadySaved(out)) {
-      console.error(`${file}: তৈরি হওয়া MP3 ফাইলটি খালি`);
+      console.error(`${entry.file}: তৈরি হওয়া MP3 ফাইলটি খালি`);
       rmSync(out, { force: true });
       if (++failed >= 4) break;
       continue;
@@ -152,20 +220,36 @@ for (const [file, line] of pending) {
 
     made++;
     failed = 0;
-    console.log(`সেভ হয়েছে: ${file} (${line.speaker} / ${voiceName})`);
-    // Gentle spacing to stay comfortably inside rate limits
+    console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${voiceName})`);
     await sleep(6500);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
-      console.log('আজকের API সীমা শেষ। পরের রান-এ বাকি ফাইলগুলো তৈরি হবে (আগেরগুলো রিপোতে সেভ থাকবে)।');
+      hitQuota = true;
+      console.log('আজকের API সীমা শেষ। যেগুলো হয়েছে সেগুলো রিপোতে সেভ করা হবে।');
       break;
     }
-    console.error(`${file}: ${msg}`);
+    console.error(`${entry.file}: ${msg}`);
     if (++failed >= 4) break;
     await sleep(3000);
   }
 }
 
-const left = [...jobs.keys()].filter((f) => !isAlreadySaved(path.join('public/voice', f))).length;
-console.log(`সম্পন্ন — নতুন তৈরি: ${made}টা, বাকি: ${left}টা`);
+const leftInPacket = target.entries.filter((e) => !isAlreadySaved(path.join('public/voice', e.file))).length;
+const unfinishedPackets = packets.filter((p) =>
+  p.entries.some((e) => !isAlreadySaved(path.join('public/voice', e.file)))
+).length;
+
+console.log(
+  `সম্পন্ন — Packet ${target.packet}: নতুন তৈরি ${made}টা, এই প্যাকেটে বাকি ${leftInPacket}টা, মোট বাকি প্যাকেট ${unfinishedPackets}টা`
+);
+
+writeSummary([
+  `### Generate Voice — Build #${runNumber}`,
+  `- **Packet**: \`${target.packet}\` — ${target.title}`,
+  `- **Newly saved**: ${made}`,
+  `- **Previously saved (skipped)**: ${target.saved}`,
+  `- **Remaining in this packet**: ${leftInPacket}`,
+  `- **Unfinished packets overall**: ${unfinishedPackets}/${packets.length}`,
+  hitQuota ? '- **Note**: API quota reached; rerun **Generate Voice** later to continue.' : '',
+]);

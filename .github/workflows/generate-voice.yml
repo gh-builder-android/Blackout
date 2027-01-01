@@ -1,0 +1,65 @@
+name: Generate Voice
+
+on:
+  workflow_dispatch:
+    inputs:
+      packet:
+        description: "Packet number (1-13) or 'auto' for the next unfinished packet"
+        required: false
+        default: 'auto'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 'generate-voice'
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Show voice packet status
+        run: npx tsx scripts/generate-voices.mjs --status
+
+      - name: Generate natural Bangla voice packet (Gemini 3.8 TTS)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TTS_MODEL: gemini-3.8-flash-tts
+          VOICE_PACKET: ${{ inputs.packet || 'auto' }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          npx tsx scripts/generate-voices.mjs
+
+      - name: Commit & save generated voices to repo
+        run: |
+          git add public/voice
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "voice: save packet MP3s (run #${{ github.run_number }})"
+            git pull --rebase origin main || true
+            git push
+          else
+            echo "No new MP3 files to save."
+          fi

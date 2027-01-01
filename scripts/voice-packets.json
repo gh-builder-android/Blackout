@@ -1,0 +1,823 @@
+{
+  "version": 1,
+  "packets": [
+    {
+      "packet": 1,
+      "title": "Shared story & events (1-10)",
+      "entries": [
+        {
+          "id": "bro_item_found",
+          "level": 1,
+          "file": "bro_item_found.mp3"
+        },
+        {
+          "id": "bro_battery_item_found",
+          "level": 1,
+          "file": "bro_battery_item_found.mp3"
+        },
+        {
+          "id": "bro_candle_found",
+          "level": 1,
+          "file": "bro_candle_found.mp3"
+        },
+        {
+          "id": "bro_power_gone",
+          "level": 1,
+          "file": "bro_power_gone.mp3"
+        },
+        {
+          "id": "bro_dog_warn",
+          "level": 1,
+          "file": "bro_dog_warn.mp3"
+        },
+        {
+          "id": "bro_dog_chase",
+          "level": 1,
+          "file": "bro_dog_chase.mp3"
+        },
+        {
+          "id": "bro_low_battery_warn",
+          "level": 1,
+          "file": "bro_low_battery_warn.mp3"
+        },
+        {
+          "id": "bro_low_battery",
+          "level": 1,
+          "file": "bro_low_battery.mp3"
+        },
+        {
+          "id": "sis_found",
+          "level": 1,
+          "file": "sis_found.mp3"
+        },
+        {
+          "id": "sis_call_1",
+          "level": 1,
+          "file": "sis_call_1.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 2,
+      "title": "Shared story & events (11-19)",
+      "entries": [
+        {
+          "id": "sis_call_2",
+          "level": 1,
+          "file": "sis_call_2.mp3"
+        },
+        {
+          "id": "sis_call_3",
+          "level": 1,
+          "file": "sis_call_3.mp3"
+        },
+        {
+          "id": "shop_need_more",
+          "level": 1,
+          "file": "shop_need_more.mp3"
+        },
+        {
+          "id": "shop_no_charge",
+          "level": 1,
+          "file": "shop_no_charge.mp3"
+        },
+        {
+          "id": "clue_east",
+          "level": 1,
+          "file": "clue_east.mp3"
+        },
+        {
+          "id": "clue_west",
+          "level": 1,
+          "file": "clue_west.mp3"
+        },
+        {
+          "id": "npc_grandma_clue",
+          "level": 1,
+          "file": "npc_grandma_clue.mp3"
+        },
+        {
+          "id": "npc_rickshaw_clue",
+          "level": 1,
+          "file": "npc_rickshaw_clue.mp3"
+        },
+        {
+          "id": "npc_guard_clue",
+          "level": 1,
+          "file": "npc_guard_clue.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 3,
+      "title": "Level 1 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 1,
+          "file": "L1/story_opening.mp3"
+        },
+        {
+          "id": "lvl_1_intro",
+          "level": 1,
+          "file": "L1/lvl_1_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 1,
+          "file": "L1/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 1,
+          "file": "L1/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 1,
+          "file": "L1/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 1,
+          "file": "L1/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 1,
+          "file": "L1/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 1,
+          "file": "L1/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 1,
+          "file": "L1/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 1,
+          "file": "L1/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 1,
+          "file": "L1/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 1,
+          "file": "L1/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 4,
+      "title": "Level 2 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 2,
+          "file": "L2/story_opening.mp3"
+        },
+        {
+          "id": "lvl_2_intro",
+          "level": 2,
+          "file": "L2/lvl_2_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 2,
+          "file": "L2/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 2,
+          "file": "L2/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 2,
+          "file": "L2/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 2,
+          "file": "L2/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 2,
+          "file": "L2/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 2,
+          "file": "L2/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 2,
+          "file": "L2/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 2,
+          "file": "L2/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 2,
+          "file": "L2/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 2,
+          "file": "L2/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 5,
+      "title": "Level 3 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 3,
+          "file": "L3/story_opening.mp3"
+        },
+        {
+          "id": "lvl_3_intro",
+          "level": 3,
+          "file": "L3/lvl_3_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 3,
+          "file": "L3/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 3,
+          "file": "L3/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 3,
+          "file": "L3/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 3,
+          "file": "L3/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 3,
+          "file": "L3/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 3,
+          "file": "L3/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 3,
+          "file": "L3/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 3,
+          "file": "L3/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 3,
+          "file": "L3/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 3,
+          "file": "L3/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 6,
+      "title": "Level 4 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 4,
+          "file": "L4/story_opening.mp3"
+        },
+        {
+          "id": "lvl_4_intro",
+          "level": 4,
+          "file": "L4/lvl_4_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 4,
+          "file": "L4/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 4,
+          "file": "L4/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 4,
+          "file": "L4/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 4,
+          "file": "L4/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 4,
+          "file": "L4/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 4,
+          "file": "L4/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 4,
+          "file": "L4/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 4,
+          "file": "L4/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 4,
+          "file": "L4/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 4,
+          "file": "L4/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 7,
+      "title": "Level 5 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 5,
+          "file": "L5/story_opening.mp3"
+        },
+        {
+          "id": "lvl_5_intro",
+          "level": 5,
+          "file": "L5/lvl_5_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 5,
+          "file": "L5/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 5,
+          "file": "L5/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 5,
+          "file": "L5/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 5,
+          "file": "L5/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 5,
+          "file": "L5/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 5,
+          "file": "L5/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 5,
+          "file": "L5/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 5,
+          "file": "L5/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 5,
+          "file": "L5/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 5,
+          "file": "L5/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 8,
+      "title": "Level 6 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 6,
+          "file": "L6/story_opening.mp3"
+        },
+        {
+          "id": "lvl_6_intro",
+          "level": 6,
+          "file": "L6/lvl_6_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 6,
+          "file": "L6/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 6,
+          "file": "L6/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 6,
+          "file": "L6/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 6,
+          "file": "L6/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 6,
+          "file": "L6/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 6,
+          "file": "L6/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 6,
+          "file": "L6/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 6,
+          "file": "L6/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 6,
+          "file": "L6/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 6,
+          "file": "L6/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 9,
+      "title": "Level 7 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 7,
+          "file": "L7/story_opening.mp3"
+        },
+        {
+          "id": "lvl_7_intro",
+          "level": 7,
+          "file": "L7/lvl_7_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 7,
+          "file": "L7/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 7,
+          "file": "L7/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 7,
+          "file": "L7/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 7,
+          "file": "L7/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 7,
+          "file": "L7/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 7,
+          "file": "L7/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 7,
+          "file": "L7/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 7,
+          "file": "L7/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 7,
+          "file": "L7/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 7,
+          "file": "L7/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 10,
+      "title": "Level 8 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 8,
+          "file": "L8/story_opening.mp3"
+        },
+        {
+          "id": "lvl_8_intro",
+          "level": 8,
+          "file": "L8/lvl_8_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 8,
+          "file": "L8/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 8,
+          "file": "L8/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 8,
+          "file": "L8/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 8,
+          "file": "L8/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 8,
+          "file": "L8/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 8,
+          "file": "L8/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 8,
+          "file": "L8/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 8,
+          "file": "L8/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 8,
+          "file": "L8/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 8,
+          "file": "L8/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 11,
+      "title": "Level 9 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 9,
+          "file": "L9/story_opening.mp3"
+        },
+        {
+          "id": "lvl_9_intro",
+          "level": 9,
+          "file": "L9/lvl_9_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 9,
+          "file": "L9/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 9,
+          "file": "L9/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 9,
+          "file": "L9/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 9,
+          "file": "L9/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 9,
+          "file": "L9/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 9,
+          "file": "L9/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 9,
+          "file": "L9/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 9,
+          "file": "L9/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 9,
+          "file": "L9/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 9,
+          "file": "L9/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 12,
+      "title": "Level 10 natural voices",
+      "entries": [
+        {
+          "id": "story_opening",
+          "level": 10,
+          "file": "L10/story_opening.mp3"
+        },
+        {
+          "id": "lvl_10_intro",
+          "level": 10,
+          "file": "L10/lvl_10_intro.mp3"
+        },
+        {
+          "id": "bro_power_back",
+          "level": 10,
+          "file": "L10/bro_power_back.mp3"
+        },
+        {
+          "id": "bro_rain_start",
+          "level": 10,
+          "file": "L10/bro_rain_start.mp3"
+        },
+        {
+          "id": "bro_battery_dead",
+          "level": 10,
+          "file": "L10/bro_battery_dead.mp3"
+        },
+        {
+          "id": "bro_timeout",
+          "level": 10,
+          "file": "L10/bro_timeout.mp3"
+        },
+        {
+          "id": "bro_found_sister",
+          "level": 10,
+          "file": "L10/bro_found_sister.mp3"
+        },
+        {
+          "id": "shop_charge",
+          "level": 10,
+          "file": "L10/shop_charge.mp3"
+        },
+        {
+          "id": "shop_ask_task",
+          "level": 10,
+          "file": "L10/shop_ask_task.mp3"
+        },
+        {
+          "id": "shop_task_done",
+          "level": 10,
+          "file": "L10/shop_task_done.mp3"
+        },
+        {
+          "id": "clue_north",
+          "level": 10,
+          "file": "L10/clue_north.mp3"
+        },
+        {
+          "id": "clue_south",
+          "level": 10,
+          "file": "L10/clue_south.mp3"
+        }
+      ]
+    },
+    {
+      "packet": 13,
+      "title": "Open World — Free Roam & Mission 1",
+      "entries": [
+        {
+          "id": "ow_intro",
+          "level": 1,
+          "file": "ow_intro.mp3"
+        },
+        {
+          "id": "ow_shop_mission_1",
+          "level": 1,
+          "file": "ow_shop_mission_1.mp3"
+        },
+        {
+          "id": "ow_item_found",
+          "level": 1,
+          "file": "ow_item_found.mp3"
+        },
+        {
+          "id": "ow_mission_1_done",
+          "level": 1,
+          "file": "ow_mission_1_done.mp3"
+        },
+        {
+          "id": "ow_sister_call",
+          "level": 1,
+          "file": "ow_sister_call.mp3"
+        },
+        {
+          "id": "ow_sister_found",
+          "level": 1,
+          "file": "ow_sister_found.mp3"
+        },
+        {
+          "id": "ow_npc_grandma",
+          "level": 1,
+          "file": "ow_npc_grandma.mp3"
+        },
+        {
+          "id": "ow_npc_rickshaw",
+          "level": 1,
+          "file": "ow_npc_rickshaw.mp3"
+        },
+        {
+          "id": "ow_npc_guard",
+          "level": 1,
+          "file": "ow_npc_guard.mp3"
+        }
+      ]
+    }
+  ]
+}

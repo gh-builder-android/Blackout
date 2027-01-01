@@ -4,11 +4,9 @@ on:
   push:
     branches: ['main']
   workflow_dispatch:
-  schedule:
-    - cron: '30 2 * * *' # প্রতিদিন বাকি ভয়েস বানিয়ে রিপোতে সেভ করতে
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -32,23 +30,6 @@ jobs:
             npm ci
           else
             npm install
-          fi
-      - name: Generate missing Bangla voices (Gemini 3.8 TTS)
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_TTS_MODEL: gemini-3.8-flash-tts
-        run: |
-          command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-          npx tsx scripts/generate-voices.mjs
-      - name: Save new voices to the repo
-        run: |
-          git add public/voice
-          if ! git diff --cached --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "voice: save generated natural Bangla MP3 files"
-            git pull --rebase origin main || true
-            git push
           fi
       - name: Build static site
         run: npm run build

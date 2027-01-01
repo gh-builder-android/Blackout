@@ -4,6 +4,15 @@ import { GameAudioEngine, SubtitlePayload } from './audio';
 import { SISTER_CALL_IDS } from './dialogue';
 import { LEVEL_CONFIGS, ParsedLevel, parseLevel, WorldPoint } from './levels';
 import {
+  buildOpenWorldLevel,
+  formatCustomNames,
+  loadOpenWorldNames,
+  OPEN_WORLD_MISSIONS,
+  OpenWorldMissionDef,
+  OpenWorldNames,
+  saveOpenWorldNames,
+} from './openWorld';
+import {
   buildAlleyDog,
   buildBananaTree,
   buildCandlePickup,
@@ -36,9 +45,17 @@ import {
 } from './progress';
 import { createNeighborhoodTextures, NeighborhoodTextures } from './textures';
 
-export type GamePhase = 'title' | 'level_select' | 'playing' | 'paused' | 'victory' | 'gameover';
+export type GamePhase = 'title' | 'level_select' | 'open_world_setup' | 'playing' | 'paused' | 'victory' | 'gameover';
+export type GameMode = 'story' | 'open_world';
 export type GameOverReason = 'battery' | 'timeout' | null;
 export type CameraMode = 'third' | 'first' | 'top';
+
+export interface RadarMarker {
+  id: string;
+  kind: 'tea' | 'item' | 'npc' | 'sister' | 'dog';
+  dx: number;
+  dz: number;
+}
 
 export const CAMERA_LABELS_BN: Record<CameraMode, string> = {
   third: 'পেছন থেকে',
@@ -55,6 +72,7 @@ export interface NearbyAction {
 
 export interface HudSnapshot {
   phase: GamePhase;
+  mode: GameMode;
   levelId: number;
   levelTitleBn: string;
   taskTitleBn: string;
@@ -84,6 +102,11 @@ export interface HudSnapshot {
   settings: GameSettings;
   unlockedNextLevel: boolean;
   earnedStars: number;
+  openWorldNames: OpenWorldNames;
+  owMissionTitleBn: string;
+  owSisterFound: boolean;
+  playerYaw: number;
+  radarMarkers: RadarMarker[];
 }
 
 const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
@@ -136,7 +159,11 @@ export class LoadsheddingEngine {
 
   // Game & progression state
   private phase: GamePhase = 'title';
+  private mode: GameMode = 'story';
   private levelId = 1;
+  private openWorldNames: OpenWorldNames = loadOpenWorldNames();
+  private activeMission: OpenWorldMissionDef = OPEN_WORLD_MISSIONS[0];
+  private owSisterFound = false;
   private level: ParsedLevel;
   private progress: SavedProgress;
   private settings: GameSettings;
@@ -708,6 +735,8 @@ export class LoadsheddingEngine {
     const safeId = Math.max(1, Math.min(LEVEL_CONFIGS.length, levelId));
     if (safeId > this.progress.unlockedLevel) return;
 
+    this.mode = 'story';
+    this.owSisterFound = false;
     this.audio.unlock();
     this.audio.setPaused(false);
     this.audio.stopAllVoices();
@@ -765,7 +794,90 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
+  openOpenWorldSetup(): void {
+    this.audio.unlock();
+    this.audio.setRainActive(false);
+    this.audio.stopAllVoices();
+    this.openWorldNames = loadOpenWorldNames();
+    this.phase = 'open_world_setup';
+    this.keys.clear();
+    this.joystickX = 0;
+    this.joystickY = 0;
+    this.emitHud(true);
+  }
+
+  startOpenWorld(customBro: string, customSis: string, missionId?: string): void {
+    this.openWorldNames = saveOpenWorldNames({ brother: customBro, sister: customSis });
+    const foundMission = OPEN_WORLD_MISSIONS.find((m) => m.id === missionId);
+    this.activeMission = foundMission ?? OPEN_WORLD_MISSIONS[0];
+    this.mode = 'open_world';
+    this.owSisterFound = false;
+    this.audio.unlock();
+    this.audio.setPaused(false);
+    this.audio.stopAllVoices();
+    this.levelId = 1;
+    this.audio.setLevel(1);
+
+    this.level = buildOpenWorldLevel(this.activeMission, this.openWorldNames);
+    this.rebuildWorld(this.level);
+
+    this.battery = this.level.config.initialBattery;
+    this.torchOn = true;
+    this.running = false;
+    this.candlesCount = 1;
+    this.candleActive = false;
+    this.candleSecondsLeft = 0;
+    this.powerComebackTriggered = false;
+    this.powerComebackTimer = 0;
+    this.powerComebackTriggerAt = 40 + Math.random() * 25;
+    this.lightningFlash = 0;
+    this.dogWarned = false;
+    this.dogChasingAny = false;
+    this.earnedStars = 0;
+    this.reunionTime = 0;
+    this.timeRemaining = null;
+    this.elapsedSeconds = 0;
+    this.chargeUsed = false;
+    this.collectedItemIds.clear();
+    this.collectedCandleIds.clear();
+    this.taskActive = true;
+    this.clueGiven = false;
+    this.clueText = null;
+    this.warn7Played = false;
+    this.warn3Played = false;
+    this.unlockedNextLevel = false;
+    this.gameOverReason = null;
+    this.sisterCallTimer = 11.0;
+    this.sisterCallIndex = 0;
+    this.currentSpeed = 0;
+    this.turnRate = 0;
+    this.phase = 'playing';
+    this.keys.clear();
+    this.joystickX = 0;
+    this.joystickY = 0;
+    this.audio.setRainActive(false);
+    this.applyCameraModeVisibility();
+    this.updateTorchTransform();
+
+    this.audio.playDialogue(this.activeMission.introLineId, (s) => this.setSubtitle(s), { interrupt: true });
+    this.emitHud(true);
+  }
+
+  continueFreeRoam(): void {
+    if (this.mode !== 'open_world') return;
+    this.phase = 'playing';
+    this.audio.setPaused(false);
+    this.keys.clear();
+    this.joystickX = 0;
+    this.joystickY = 0;
+    this.emitHud(true);
+  }
+
   nextLevel(): void {
+    if (this.mode === 'open_world') {
+      this.continueFreeRoam();
+      return;
+    }
     if (this.levelId < LEVEL_CONFIGS.length) {
       this.startLevel(this.levelId + 1);
     } else {
@@ -774,6 +886,10 @@ export class LoadsheddingEngine {
   }
 
   restartLevel(): void {
+    if (this.mode === 'open_world') {
+      this.startOpenWorld(this.openWorldNames.brother, this.openWorldNames.sister, this.activeMission.id);
+      return;
+    }
     this.startLevel(this.levelId);
   }
 
@@ -933,7 +1049,11 @@ export class LoadsheddingEngine {
       const obj = this.itemObjects.get(action.itemId);
       if (obj) obj.visible = false;
 
-      if (this.level.config.itemBonusCharge > 0) {
+      if (this.mode === 'open_world') {
+        this.battery = Math.min(100, this.battery + this.level.config.itemBonusCharge);
+        this.audio.playChime('pickup');
+        this.audio.playDialogue(this.activeMission.itemFoundLineId, (s) => this.setSubtitle(s), { interrupt: true });
+      } else if (this.level.config.itemBonusCharge > 0) {
         this.battery = Math.min(100, this.battery + this.level.config.itemBonusCharge);
         this.audio.playChime('charge');
         this.audio.playDialogue('bro_battery_item_found', (s) => this.setSubtitle(s), { interrupt: true });
@@ -946,6 +1066,17 @@ export class LoadsheddingEngine {
     }
 
     if (action.kind === 'tea_charge') {
+      if (this.mode === 'open_world') {
+        this.battery = 100;
+        this.audio.playChime('charge');
+        if (!this.clueGiven) {
+          this.audio.playDialogue(this.activeMission.shopTaskLineId, (s) => this.setSubtitle(s), { interrupt: true });
+        } else {
+          this.audio.playDialogue(this.activeMission.doneLineId, (s) => this.setSubtitle(s), { interrupt: true });
+        }
+        this.emitHud(true);
+        return;
+      }
       if (!this.chargeUsed && this.level.config.teaStallCharge > 0) {
         this.chargeUsed = true;
         this.battery = Math.min(100, this.battery + this.level.config.teaStallCharge);
@@ -962,18 +1093,31 @@ export class LoadsheddingEngine {
     if (action.kind === 'tea_give_items') {
       this.taskActive = false;
       this.clueGiven = true;
-      this.clueText = CLUE_SHORT_BN[this.level.clueLineId];
-      this.audio.playChime('charge');
-      this.audio.playDialogue('shop_task_done', (s) => this.setSubtitle(s), { interrupt: true });
-      this.audio.playDialogue(this.level.clueLineId, (s) => this.setSubtitle(s), {
-        hint: `ইঙ্গিত: ${this.clueText}`,
-      });
+      if (this.mode === 'open_world') {
+        this.clueText = `${this.openWorldNames.sister} উত্তর-পশ্চিমের আলোকিত মোড়ে`;
+        this.battery = 100;
+        this.audio.playChime('charge');
+        this.audio.playDialogue(this.activeMission.doneLineId, (s) => this.setSubtitle(s), { interrupt: true });
+      } else {
+        this.clueText = CLUE_SHORT_BN[this.level.clueLineId];
+        this.audio.playChime('charge');
+        this.audio.playDialogue('shop_task_done', (s) => this.setSubtitle(s), { interrupt: true });
+        this.audio.playDialogue(this.level.clueLineId, (s) => this.setSubtitle(s), {
+          hint: `ইঙ্গিত: ${this.clueText}`,
+        });
+      }
       this.emitHud(true);
       return;
     }
 
     if (action.kind === 'tea_talk') {
-      if (this.clueGiven) {
+      if (this.mode === 'open_world') {
+        this.audio.playDialogue(
+          this.clueGiven ? this.activeMission.doneLineId : this.activeMission.shopTaskLineId,
+          (s) => this.setSubtitle(s),
+          { interrupt: true }
+        );
+      } else if (this.clueGiven) {
         this.audio.playDialogue(this.level.clueLineId, (s) => this.setSubtitle(s), {
           hint: this.clueText ? `ইঙ্গিত: ${this.clueText}` : undefined,
           interrupt: true,
@@ -1035,7 +1179,10 @@ export class LoadsheddingEngine {
       if (this.collectedItemIds.size >= this.level.items.length && !this.clueGiven) {
         return { kind: 'tea_give_items', label: 'Give' };
       }
-      if (!this.chargeUsed && this.level.config.teaStallCharge > 0) {
+      if (this.mode === 'open_world' && this.battery < 95) {
+        return { kind: 'tea_charge', label: 'Full Charge' };
+      }
+      if (this.mode === 'story' && !this.chargeUsed && this.level.config.teaStallCharge > 0) {
         return { kind: 'tea_charge', label: `Charge +${this.level.config.teaStallCharge}%` };
       }
       return { kind: 'tea_talk', label: 'Talk' };
@@ -1693,10 +1840,13 @@ export class LoadsheddingEngine {
     // Periodic non-overlapping spatial sister voice calls
     const distToSister = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
     this.sisterCallTimer -= dt;
-    if (this.sisterCallTimer <= 0) {
+    if (this.sisterCallTimer <= 0 && !this.owSisterFound) {
       const [minI, maxI] = this.level.config.sisterCallInterval;
       this.sisterCallTimer = minI + Math.random() * (maxI - minI);
-      const lineId = SISTER_CALL_IDS[this.sisterCallIndex % SISTER_CALL_IDS.length];
+      const lineId =
+        this.mode === 'open_world'
+          ? this.activeMission.sisterCallLineId
+          : SISTER_CALL_IDS[this.sisterCallIndex % SISTER_CALL_IDS.length];
       this.sisterCallIndex++;
       this.audio.playSpatialSisterCall(
         lineId,
@@ -1779,7 +1929,7 @@ export class LoadsheddingEngine {
     }
     this.dogChasingAny = chasingAny;
 
-    if (distToSister < SISTER_FIND_DIST) {
+    if (distToSister < SISTER_FIND_DIST && !(this.mode === 'open_world' && this.owSisterFound)) {
       this.triggerVictory();
       return;
     }
@@ -1801,6 +1951,15 @@ export class LoadsheddingEngine {
     this.joystickX = 0;
     this.joystickY = 0;
     this.torchOn = true;
+
+    if (this.mode === 'open_world') {
+      this.owSisterFound = true;
+      this.earnedStars = 3;
+      this.audio.playChime('victory');
+      this.audio.playDialogue(this.activeMission.sisterFoundLineId, (s) => this.setSubtitle(s), { interrupt: true });
+      this.emitHud(true);
+      return;
+    }
 
     const prevUnlocked = this.progress.unlockedLevel;
     this.earnedStars = computeStars(
@@ -1833,11 +1992,60 @@ export class LoadsheddingEngine {
     this.emitHud(true);
   }
 
+  private buildRadarMarkers(): RadarMarker[] {
+    if (this.phase !== 'playing') return [];
+    const markers: RadarMarker[] = [
+      {
+        id: 'tea',
+        kind: 'tea',
+        dx: this.level.teaStall.x - this.playerX,
+        dz: this.level.teaStall.z - this.playerZ,
+      },
+    ];
+    for (const it of this.level.items) {
+      if (this.collectedItemIds.has(it.id)) continue;
+      markers.push({
+        id: it.id,
+        kind: 'item',
+        dx: it.x - this.playerX,
+        dz: it.z - this.playerZ,
+      });
+    }
+    for (const npc of this.npcRigs) {
+      markers.push({
+        id: npc.id,
+        kind: 'npc',
+        dx: npc.x - this.playerX,
+        dz: npc.z - this.playerZ,
+      });
+    }
+    for (const dog of this.dogStates) {
+      if (dog.chasing || Math.hypot(dog.x - this.playerX, dog.z - this.playerZ) < 18) {
+        markers.push({
+          id: dog.rig.root.uuid,
+          kind: 'dog',
+          dx: dog.x - this.playerX,
+          dz: dog.z - this.playerZ,
+        });
+      }
+    }
+    if (this.clueGiven || this.owSisterFound || this.mode === 'open_world') {
+      markers.push({
+        id: 'sister',
+        kind: 'sister',
+        dx: this.level.chosenSister.x - this.playerX,
+        dz: this.level.chosenSister.z - this.playerZ,
+      });
+    }
+    return markers;
+  }
+
   private emitHud(force: boolean): void {
     if (!force && this.disposed) return;
     this.lastHudPhase = this.phase;
     this.onHudUpdate({
       phase: this.phase,
+      mode: this.mode,
       levelId: this.level.config.id,
       levelTitleBn: this.level.config.titleBn,
       taskTitleBn: this.level.config.taskTitleBn,
@@ -1867,6 +2075,11 @@ export class LoadsheddingEngine {
       settings: this.settings,
       unlockedNextLevel: this.unlockedNextLevel,
       earnedStars: this.earnedStars,
+      openWorldNames: this.openWorldNames,
+      owMissionTitleBn: formatCustomNames(this.activeMission.titleBn, this.openWorldNames),
+      owSisterFound: this.owSisterFound,
+      playerYaw: this.camYaw,
+      radarMarkers: this.buildRadarMarkers(),
     });
   }
 
