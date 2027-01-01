@@ -44,14 +44,14 @@
 }
 
 .joystick-responsive {
-  width: clamp(88px, 24vw, 118px);
-  height: clamp(88px, 24vw, 118px);
+  width: clamp(74px, 21vw, 112px);
+  height: clamp(74px, 21vw, 112px);
 }
 
 @media (max-height: 480px) and (orientation: landscape) {
   .joystick-responsive {
-    width: clamp(82px, 24dvh, 108px);
-    height: clamp(82px, 24dvh, 108px);
+    width: clamp(74px, 22dvh, 102px);
+    height: clamp(74px, 22dvh, 102px);
   }
   .hud-compact-top {
     padding-top: max(6px, env(safe-area-inset-top));
@@ -69,8 +69,8 @@
 
 @media (min-width: 768px) and (min-height: 520px) {
   .joystick-responsive {
-    width: 132px;
-    height: 132px;
+    width: 128px;
+    height: 128px;
   }
 }
 

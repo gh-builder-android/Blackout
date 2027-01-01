@@ -1,40 +1,70 @@
-// Per-line cascading static voice loader for GitHub Pages (zero backend server!).
+// Per-line cascading static voice loader for GitHub Pages (zero backend server).
 // Priority for each individual dialogue line:
-//   1. ./voice/gemini/<id>.mp3  (Primary emotional Gemini TTS voice)
-//   2. ./voice/gemini/<id>.wav  (Fallback if WAV generated without ffmpeg)
-//   3. ./voice/edge/<id>.mp3    (Edge TTS backup ONLY while Gemini file is missing)
-//   4. ./voice/<id>.mp3         (Legacy flat path compatibility)
-//   5. null                     (Graceful silent Bangla subtitle fallback)
+//   1. ./voice/gemini/<file>.mp3 / .wav          (Primary emotional Gemini TTS voice, level-scoped if prefixed)
+//   2. ./voice/gemini/<basename>.mp3 / .wav      (Gemini flat file fallback when generated via batch script)
+//   3. ./voice/edge/<file>.mp3                   (Edge TTS backup, level-scoped)
+//   4. ./voice/edge/<basename>.mp3               (Edge TTS flat backup)
+//   5. ./voice/<file>.mp3                        (Existing generated L<id>/ or flat voice MP3s)
+//   6. ./voice/<basename>.mp3 / ./voice/L<id>/   (Cross-layout fallback)
+//   7. null                                      (Graceful silent Bangla subtitle fallback)
 
-import { DIALOGUE_LINES } from './dialogue';
+export interface VoicePreloadEntry {
+  id: string;
+  file: string;
+}
 
 export class StaticVoiceCache {
   private bufferCache = new Map<string, AudioBuffer>();
-  private missingLines = new Set<string>();
+  private missingKeys = new Set<string>();
   private inflight = new Map<string, Promise<AudioBuffer | null>>();
 
-  private getCandidateUrls(file: string): string[] {
-    const base = file.replace(/\.mp3$/i, '');
-    return [
+  private getCandidateUrls(file: string, levelId: number): string[] {
+    const clean = file.replace(/^\/+/, '');
+    const base = clean.replace(/\.(mp3|wav)$/i, '');
+    const hasDir = base.includes('/');
+    const rawBase = hasDir ? base.split('/').pop()! : base;
+
+    const urls: string[] = [
       `./voice/gemini/${base}.mp3`,
       `./voice/gemini/${base}.wav`,
-      `./voice/edge/${base}.mp3`,
-      `./voice/${base}.mp3`,
     ];
+
+    if (hasDir) {
+      urls.push(`./voice/gemini/${rawBase}.mp3`, `./voice/gemini/${rawBase}.wav`);
+    }
+
+    urls.push(`./voice/edge/${base}.mp3`);
+    if (hasDir) {
+      urls.push(`./voice/edge/${rawBase}.mp3`);
+    }
+
+    urls.push(`./voice/${base}.mp3`);
+    if (hasDir) {
+      urls.push(`./voice/${rawBase}.mp3`);
+    } else if (levelId >= 1 && levelId <= 10) {
+      urls.push(`./voice/L${levelId}/${rawBase}.mp3`);
+    }
+
+    return Array.from(new Set(urls));
   }
 
-  async getAudioBuffer(lineId: string, ctx: AudioContext): Promise<AudioBuffer | null> {
-    const cached = this.bufferCache.get(lineId);
-    if (cached) return cached;
-    if (this.missingLines.has(lineId)) return null;
+  async getAudioBuffer(
+    lineId: string,
+    file: string,
+    levelId: number,
+    ctx: AudioContext
+  ): Promise<AudioBuffer | null> {
+    if (!file || !ctx || typeof ctx.decodeAudioData !== 'function') return null;
 
-    const existing = this.inflight.get(lineId);
+    const cacheKey = `${levelId}:${lineId}:${file}`;
+    const cached = this.bufferCache.get(cacheKey);
+    if (cached) return cached;
+    if (this.missingKeys.has(cacheKey)) return null;
+
+    const existing = this.inflight.get(cacheKey);
     if (existing) return existing;
 
-    const line = DIALOGUE_LINES[lineId];
-    if (!line) return null;
-
-    const candidates = this.getCandidateUrls(line.file);
+    const candidates = this.getCandidateUrls(file, levelId);
     const task = (async () => {
       try {
         for (const url of candidates) {
@@ -47,26 +77,26 @@ export class StaticVoiceCache {
             const arrayBuf = await res.arrayBuffer();
             if (arrayBuf.byteLength < 256) continue;
             const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-            this.bufferCache.set(lineId, decoded);
+            this.bufferCache.set(cacheKey, decoded);
             return decoded;
           } catch {
             // Try next candidate in fallback chain
           }
         }
-        this.missingLines.add(lineId);
+        this.missingKeys.add(cacheKey);
         return null;
       } finally {
-        this.inflight.delete(lineId);
+        this.inflight.delete(cacheKey);
       }
     })();
 
-    this.inflight.set(lineId, task);
+    this.inflight.set(cacheKey, task);
     return task;
   }
 
-  preloadLines(lineIds: string[], ctx: AudioContext): void {
-    for (const id of lineIds) {
-      void this.getAudioBuffer(id, ctx);
+  preloadLines(entries: VoicePreloadEntry[], levelId: number, ctx: AudioContext): void {
+    for (const entry of entries) {
+      void this.getAudioBuffer(entry.id, entry.file, levelId, ctx);
     }
   }
 }

@@ -1130,6 +1130,7 @@ export class LoadsheddingEngine {
     this.activeMission = null;
     this.completedObjectiveIds.clear();
     this.levelId = safeId;
+    this.audio.setLevel(safeId);
 
     const parsed = parseLevel(safeId, this.lastSisterIndex[safeId] ?? -1);
     this.level = parsed.level;
