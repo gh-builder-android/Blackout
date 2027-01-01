@@ -1,17 +1,24 @@
-// প্রতি লেভেলের ভাই–বোন। নাম বদলাতে শুধু এই তালিকা বদলাও।
-const PAIRS: [string, string][] = [
-  ['রাহিম', 'মিলা'], ['রাফিন', 'রিচি'], ['রেদুয়ান', 'ফিমা'], ['স্বপ্ন', 'নিম্মি'], ['আসিফ', 'মিম'],
-  ['তানভীর', 'তিশা'], ['সাকিব', 'সামিয়া'], ['নাঈম', 'নুসরাত'], ['ফাহিম', 'ফারিয়া'], ['ইমন', 'ইশা'],
+// প্রতি লেভেলের ভাই-বোন
+export const SIBLINGS: ReadonlyArray<{ bro: string; sis: string }> = [
+  { bro: 'রাহিম', sis: 'মিলা' },
+  { bro: 'রাফিন', sis: 'রিচি' },
+  { bro: 'রেদুয়ান', sis: 'ফিমা' },
+  { bro: 'স্বপ্ন', sis: 'নিম্মি' },
+  { bro: 'আসিফ', sis: 'মিম' },
+  { bro: 'তানভীর', sis: 'তিশা' },
+  { bro: 'সাকিব', sis: 'সুমি' },
+  { bro: 'ইমন', sis: 'ইরা' },
+  { bro: 'নাঈম', sis: 'নুহা' },
+  { bro: 'আরিফ', sis: 'আফরা' },
 ];
 
-export function siblings(levelId: number) {
-  const [bro, sis] = PAIRS[levelId - 1] ?? PAIRS[0];
-  // ব্যঞ্জনে শেষ হওয়া নামে "-ের" (মিমের), বাকিগুলোতে "-র" (মিলার)
-  const sisOf = sis + (['মিম', 'নুসরাত'].includes(sis) ? 'ের' : 'র');
-  return { bro, sis, sisOf };
+export function siblingsFor(levelId: number) {
+  return SIBLINGS[Math.max(1, Math.min(SIBLINGS.length, levelId)) - 1];
 }
 
-export function personalize(text: string, levelId: number): string {
-  const { bro, sis, sisOf } = siblings(levelId);
-  return text.replaceAll('মিতুর', sisOf).replaceAll('মিতু', sis).replaceAll('ভাইয়া', `${bro} ভাইয়া`);
+export function fillNames(text: string, levelId: number): string {
+  const { bro, sis } = siblingsFor(levelId);
+  // স্বরচিহ্নে শেষ হলে 'র', নাহলে 'ের'
+  const sisR = sis + (/[\u09BE-\u09CC]$/.test(sis) ? 'র' : 'ের');
+  return text.replaceAll('{sisR}', sisR).replaceAll('{bro}', bro).replaceAll('{sis}', sis);
 }

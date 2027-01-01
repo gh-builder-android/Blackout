@@ -1,4 +1,3 @@
-import { personalize } from './names';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GameAudioEngine, SubtitlePayload } from './audio';
@@ -693,6 +692,7 @@ export class LoadsheddingEngine {
     this.audio.setRainActive(false);
     this.progress = loadProgress();
     this.phase = 'level_select';
+    this.audio.setLevel(Math.min(this.progress.unlockedLevel, LEVEL_CONFIGS.length));
     if (!this.openingStoryPlayed) {
       this.openingStoryPlayed = true;
       this.audio.playDialogue('story_opening', (s) => this.setSubtitle(s), { interrupt: true });
@@ -708,6 +708,7 @@ export class LoadsheddingEngine {
     this.audio.setPaused(false);
     this.audio.stopAllVoices();
     this.levelId = safeId;
+    this.audio.setLevel(safeId);
 
     const parsed = parseLevel(safeId, this.lastSisterIndex[safeId] ?? -1);
     this.level = parsed.level;
@@ -1816,8 +1817,8 @@ export class LoadsheddingEngine {
       phase: this.phase,
       levelId: this.level.config.id,
       levelTitleBn: this.level.config.titleBn,
-      taskTitleBn: personalize(this.level.config.taskTitleBn, this.level.config.id),
-      riddleBn: personalize(this.level.config.riddleBn, this.level.config.id),
+      taskTitleBn: this.level.config.taskTitleBn,
+      riddleBn: this.level.config.riddleBn,
       cameraMode: this.cameraMode,
       battery: this.battery,
       torchOn: this.torchOn,
@@ -1838,11 +1839,7 @@ export class LoadsheddingEngine {
       nearbyAction: this.phase === 'playing' ? this.computeNearbyAction() : null,
       gameOverReason: this.gameOverReason,
       muted: this.muted,
-      subtitle: this.subtitle && {
-        ...this.subtitle,
-        speakerLabel: personalize(this.subtitle.speakerLabel, this.level.config.id),
-        text: personalize(this.subtitle.text, this.level.config.id),
-      },
+      subtitle: this.subtitle,
       progress: this.progress,
       settings: this.settings,
       unlockedNextLevel: this.unlockedNextLevel,

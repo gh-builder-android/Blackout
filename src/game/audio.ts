@@ -1,4 +1,6 @@
 import { DIALOGUE_LINES, DialogueLine, SISTER_CALL_IDS } from './dialogue';
+import { speakOnDevice, stopDeviceVoice } from './deviceVoice';
+import { resolveLine } from './voiceLine';
 import { StaticVoiceCache } from './ttsClient';
 
 export interface SubtitlePayload {
@@ -32,6 +34,7 @@ export class GameAudioEngine {
   private brownNoiseBuffer: AudioBuffer | null = null;
   private ttsCache = new StaticVoiceCache();
   private muted = false;
+  private levelId = 1;
   private soundEnabled = true;
   private soundVolume = 0.85;
   private voiceEnabled = true;
@@ -116,11 +119,22 @@ export class GameAudioEngine {
       this.unlocked = true;
       this.startLayeredWindAndBed();
       this.startAmbienceLoops();
-      this.ttsCache.preloadLines(
-        ['story_opening', ...SISTER_CALL_IDS, 'lvl_1_intro', 'shop_charge', 'shop_ask_task', 'sis_found', 'bro_found_sister'],
-        this.ctx
-      );
+      this.preload();
     }
+  }
+
+  setLevel(levelId: number): void {
+    this.levelId = levelId;
+    this.preload();
+  }
+
+  private preload(): void {
+    if (!this.ctx) return;
+    const ids = [...SISTER_CALL_IDS, `lvl_${this.levelId}_intro`, 'shop_charge', 'sis_found', 'bro_found_sister'];
+    this.ttsCache.preloadLines(
+      ids.flatMap((id) => resolveLine(id, this.levelId)?.file ?? []),
+      this.ctx
+    );
   }
 
   private updateAmbienceDucking(): void {
@@ -261,6 +275,7 @@ export class GameAudioEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) stopDeviceVoice();
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.getEffectiveMasterGain(), this.ctx.currentTime, 0.05);
     }
@@ -276,6 +291,7 @@ export class GameAudioEngine {
     if (this.voiceGain && this.ctx) {
       this.voiceGain.gain.setTargetAtTime(voiceEnabled ? 1.08 : 0, this.ctx.currentTime, 0.05);
     }
+    if (!voiceEnabled || !soundEnabled) stopDeviceVoice();
     if (!voiceEnabled && this.activeSource) {
       try {
         this.activeSource.stop();
@@ -382,6 +398,7 @@ export class GameAudioEngine {
 
   stopAllVoices(): void {
     this.speechGeneration++;
+    stopDeviceVoice();
     this.voiceQueue = [];
     if (this.queueTimer !== null) {
       window.clearTimeout(this.queueTimer);
@@ -743,7 +760,7 @@ export class GameAudioEngine {
   private async drainQueue(): Promise<void> {
     if (this.isSpeaking || this.voiceQueue.length === 0) return;
     const item = this.voiceQueue.shift()!;
-    const line = DIALOGUE_LINES[item.lineId];
+    const line = resolveLine(item.lineId, this.levelId);
     if (!line) {
       void this.drainQueue();
       return;
@@ -797,10 +814,27 @@ export class GameAudioEngine {
       }
     }
 
-    const buf = await this.ttsCache.getAudioBuffer(line.id, this.ctx);
+    const buf = await this.ttsCache.getAudioBuffer(line.file, this.ctx);
     if (gen !== this.speechGeneration) return;
 
     if (!buf || !this.ctx || !this.voiceGain) {
+      // দূরের ডাক আস্তে, কাছের ডাক জোরে
+      const near =
+        item.kind === 'spatial' && item.distance !== undefined && item.maxHearDistance
+          ? 0.3 + 0.7 * Math.max(0, 1 - item.distance / item.maxHearDistance)
+          : 1;
+      const spoken = speakOnDevice(line.text, line.speaker, near * this.soundVolume, () => finishWithDelay(320));
+      if (spoken) {
+        item.onSubtitle({
+          lineId: line.id,
+          speaker: line.speaker,
+          speakerLabel: line.speakerLabel,
+          text: line.text,
+          hint: item.hint,
+          durationMs: Math.max(3000, line.text.length * 95),
+        });
+        return;
+      }
       // Subtitle fallback stays on screen for natural reading duration without overlapping
       this.queueTimer = window.setTimeout(() => {
         this.queueTimer = null;

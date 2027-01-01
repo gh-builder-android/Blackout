@@ -1,4 +1,3 @@
-import { personalize, siblings } from './game/names';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
@@ -21,6 +20,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { siblingsFor } from './game/names';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { LEVEL_CONFIGS } from './game/levels';
 import { CAMERA_LABELS_BN, HudSnapshot, LoadsheddingEngine } from './game/LoadsheddingEngine';
@@ -132,6 +132,7 @@ export default function App() {
     swipePointerIdRef.current = null;
   };
 
+  const { bro, sis } = siblingsFor(hud.levelId);
   const batteryPct = Math.max(0, Math.round(hud.battery));
   const batteryColor = batteryPct <= 5 ? '#ef5350' : batteryPct <= 11 ? '#f5a623' : '#f2c96b';
   const hasCandleOption = hud.candlesCount > 0 || hud.candleSecondsLeft > 0 || hud.candleActive;
@@ -163,7 +164,7 @@ export default function App() {
               লোডশেডিং
             </h1>
             <p className="mt-1 max-w-md text-xs sm:text-sm text-[#f0e3c6]/95" style={{ textShadow: '0 2px 10px rgba(0,0,0,0.95)' }}>
-              অন্ধকার পাড়ার ১০ রাতে হারিয়ে যাওয়া ছোট বোনকে খুঁজে ঘরে ফিরিয়ে আনো
+              অন্ধকার পাড়ার ১০ রাতে হারিয়ে যাওয়া ছোট বোনদের খুঁজে আনো
             </p>
           </div>
 
@@ -174,7 +175,7 @@ export default function App() {
                 onClick={() => engineRef.current?.openLevelSelect()}
                 className="min-h-[52px] min-w-[175px] cursor-pointer rounded-xl border border-[#ffd88a]/85 bg-[#d98a2b] px-8 py-3 text-lg font-bold tracking-wider text-[#140e06] shadow-[0_8px_28px_rgba(0,0,0,0.7)] transition-transform active:scale-95 hover:bg-[#ea9b3a]"
               >
-                খেলা শুরু করো
+                Start
               </button>
               <button
                 type="button"
@@ -182,7 +183,7 @@ export default function App() {
                 className="flex min-h-[52px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#f2c16b]/45 bg-[#0e1524]/90 px-4 text-sm font-semibold text-[#f3efe6] shadow-lg transition-transform active:scale-95 hover:border-[#f2c16b]"
               >
                 <Settings className="h-4 w-4 text-[#f2c96b]" />
-                <span>সেটিংস</span>
+                <span>Settings</span>
               </button>
             </div>
             <p className="text-[11px] sm:text-xs text-[#dfd7c8]/90" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}>
@@ -213,7 +214,7 @@ export default function App() {
                   className="flex min-h-[34px] cursor-pointer items-center gap-1 rounded-lg border border-[#f2c16b]/35 bg-[#182032] px-2.5 text-xs font-semibold text-[#f3efe6] hover:border-[#f2c16b]"
                 >
                   <Settings className="h-3.5 w-3.5 text-[#f2c96b]" />
-                  <span>সেটিংস</span>
+                  <span>Settings</span>
                 </button>
               </div>
             </div>
@@ -258,10 +259,10 @@ export default function App() {
                         )}
                       </div>
                       <p className="mt-1 text-xs font-semibold text-[#8fc4ff]">
-                        {siblings(cfg.id).bro} ও {siblings(cfg.id).sis}
+                        {siblingsFor(cfg.id).bro} – {siblingsFor(cfg.id).sis}
                       </p>
                       <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[#d4cbb8]">
-                        {personalize(cfg.taskTitleBn, cfg.id)}
+                        {cfg.taskTitleBn}
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[#aeb6c6] tabular-nums">
                         <span>{formatBanglaNumber(cfg.gridSize)}×{formatBanglaNumber(cfg.gridSize)}</span>
@@ -291,7 +292,7 @@ export default function App() {
                             : 'cursor-pointer bg-[#d98a2b] text-[#140e06] hover:bg-[#e89b3b] active:scale-95'
                       }`}
                     >
-                      {!unlocked ? 'বন্ধ' : completed ? 'আবার খেলো' : 'খেলো'}
+                      {unlocked ? `Play ${cfg.id}` : 'Locked'}
                     </button>
                   </div>
                 );
@@ -668,14 +669,14 @@ export default function App() {
               <StarRow count={hud.earnedStars || 1} size="lg" />
             </div>
             <h2 className="text-3xl font-bold text-[#ffe39c]">
-              {hud.levelId === 10 ? 'সবগুলো রাত পার করলে!' : `${siblings(hud.levelId).sis}কে খুঁজে পেয়েছ!`}
+              {hud.levelId === 10 ? 'সবগুলো রাত পার করলে!' : `${sis}কে খুঁজে পেয়েছ!`}
             </h2>
             <p className="mt-2 text-sm text-[#e8dcc2]">
               {hud.levelId === 10
-                ? 'লোডশেডিংয়ের ১০টি রাতই পার করে সব বোনকে নিরাপদে ঘরে ফিরিয়েছ।'
+                ? 'লোডশেডিংয়ের সব ১০টি লেভেল জিতে সব ছোট বোনকে নিরাপদে বাড়ি ফিরিয়ে এনেছ।'
                 : hud.unlockedNextLevel
                   ? `নতুন লেভেল ${formatBanglaNumber(hud.levelId + 1)} খুলে গেছে!`
-                  : `${siblings(hud.levelId).bro} তার ছোট বোন ${siblings(hud.levelId).sis}কে নিরাপদে খুঁজে এনেছে।`}
+                  : `অন্ধকারের মাঝেই ${bro} তার ছোট বোন ${sis}কে নিরাপদে খুঁজে এনেছে।`}
             </p>
             <div className="mt-4 flex items-center justify-center gap-6 rounded-xl bg-[#20190f] px-4 py-3 text-sm tabular-nums">
               <div>
@@ -726,7 +727,7 @@ export default function App() {
             </h2>
             <p className="mt-2 text-sm text-[#d9cfc5]">
               {hud.gameOverReason === 'timeout'
-                ? `নির্ধারিত সময়ের মধ্যে ${siblings(hud.levelId).sis}কে খুঁজে পাওয়া যায়নি। আবার চেষ্টা করো!`
+                ? `নির্ধারিত সময়ের মধ্যে ${sis}কে খুঁজে পাওয়া যায়নি। আবার চেষ্টা করো!`
                 : 'অন্ধকারে আর কিছু দেখা যাচ্ছে না। মোমবাতি ও টর্চ বুঝে ব্যবহার করে আবার চেষ্টা করো।'}
             </p>
             <div className="mt-6 flex gap-3">

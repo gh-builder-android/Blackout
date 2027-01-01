@@ -1,3 +1,5 @@
+import { fillNames } from './names';
+
 export type ItemKind =
   | 'matchbox'
   | 'key'
@@ -63,12 +65,12 @@ export const NPC_LINE_IDS: Record<NpcKind, string> = {
 
 // Level 1 matches the previous Hard baseline (13x13, 18% battery, 0.46%/s drain, 3% stall charge).
 // Every subsequent level scales ~8-10% harder while remaining 100% reachable & winnable via BFS + candles.
-export const LEVEL_CONFIGS: LevelConfig[] = [
+const BASE_CONFIGS: LevelConfig[] = [
   {
     id: 1,
     titleBn: 'লেভেল ১ · প্রথম লোডশেডিং',
     taskTitleBn: 'রিকশার পাশে দিয়াশলাই খোঁজো',
-    riddleBn: 'রিকশার চাকার কাছে ছোট্ট আগুনের বাক্স, এনে দিলে হারিকেন জ্বলবে—বলব মিতুর পথ।',
+    riddleBn: 'রিকশার চাকার কাছে ছোট্ট আগুনের বাক্স, এনে দিলে হারিকেন জ্বলবে—বলব {sisR} পথ।',
     initialBattery: 18,
     drainPerSecond: 0.46,
     teaStallCharge: 3,
@@ -113,8 +115,8 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
   {
     id: 3,
     titleBn: 'লেভেল ৩ · লাল ফিতার চিহ্ন',
-    taskTitleBn: 'মিতুর লাল ফিতা খুঁজে বের করো',
-    riddleBn: 'দৌড়ানোর সময় মিতুর মাথার লাল ফিতাটা পড়ে গেছে—ওটা আনলেই ওর গলি চিনে যাবে।',
+    taskTitleBn: '{sisR} লাল ফিতা খুঁজে বের করো',
+    riddleBn: 'দৌড়ানোর সময় {sisR} মাথার লাল ফিতাটা পড়ে গেছে—ওটা আনলেই ওর গলি চিনে যাবে।',
     initialBattery: 18,
     drainPerSecond: 0.54,
     teaStallCharge: 2,
@@ -182,8 +184,8 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
   {
     id: 6,
     titleBn: 'লেভেল ৬ · ভাঙা কাচের চুড়ি',
-    taskTitleBn: 'মিতুর কাচের চুড়ি সংগ্রহ করো',
-    riddleBn: 'যে গলিতে মিতু ভয় পেয়ে থেমেছিল, সেখানে পড়ে আছে ওর ঝলমলে কাচের চুড়ি।',
+    taskTitleBn: '{sisR} কাচের চুড়ি সংগ্রহ করো',
+    riddleBn: 'যে গলিতে {sis} ভয় পেয়ে থেমেছিল, সেখানে পড়ে আছে ওর ঝলমলে কাচের চুড়ি।',
     initialBattery: 18,
     drainPerSecond: 0.66,
     teaStallCharge: 2,
@@ -252,7 +254,7 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     id: 9,
     titleBn: 'লেভেল ৯ · নীরব রিকশার বেল',
     taskTitleBn: 'রিকশার বেল খুঁজে এনে বাজাও',
-    riddleBn: 'রিকশার পিতলের বেলটা খুঁজে নিয়ে এসো—ওটা বাজলেই অন্ধকার ভেদ করে মিতু সাড়া দেবে।',
+    riddleBn: 'রিকশার পিতলের বেলটা খুঁজে নিয়ে এসো—ওটা বাজলেই অন্ধকার ভেদ করে {sis} সাড়া দেবে।',
     initialBattery: 16,
     drainPerSecond: 0.78,
     teaStallCharge: 0,
@@ -275,7 +277,7 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     id: 10,
     titleBn: 'লেভেল ১০ · শেষ রাতের খোঁজ',
     taskTitleBn: 'লাল ফিতা ও মায়ের চিঠি দুটোই খোঁজো',
-    riddleBn: 'বড় পাড়ার গভীর অন্ধকারে মিতুর লাল ফিতা আর মায়ের চিঠি—দুটো চিহ্ন পেলেই মিলবে শেষ ঠিকানা!',
+    riddleBn: 'বড় পাড়ার গভীর অন্ধকারে {sisR} লাল ফিতা আর মায়ের চিঠি—দুটো চিহ্ন পেলেই মিলবে শেষ ঠিকানা!',
     initialBattery: 16,
     drainPerSecond: 0.82,
     teaStallCharge: 0,
@@ -298,6 +300,12 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
     npcs: ['grandma', 'rickshaw', 'guard'],
   },
 ];
+
+export const LEVEL_CONFIGS: LevelConfig[] = BASE_CONFIGS.map((cfg) => ({
+  ...cfg,
+  taskTitleBn: fillNames(cfg.taskTitleBn, cfg.id),
+  riddleBn: fillNames(cfg.riddleBn, cfg.id),
+}));
 
 export interface GridCoord {
   r: number;
