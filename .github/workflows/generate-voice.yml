@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       packet:
-        description: "Packet number (1-14) or 'auto' for the next unfinished packet"
+        description: "Packet number (1-15) or 'auto' for the next unfinished packet"
         required: false
         default: 'auto'
         type: string

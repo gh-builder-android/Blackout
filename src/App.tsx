@@ -20,6 +20,7 @@ import {
   Settings,
   Sparkles,
   Star,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -28,6 +29,7 @@ import {
 import { siblingsFor } from './game/names';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { MiniRadar } from './components/MiniRadar';
+import { DaytimeCityView } from './components/DaytimeCityView';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { LEVEL_CONFIGS } from './game/levels';
 import { CAMERA_LABELS_BN, HudSnapshot, LoadsheddingEngine } from './game/LoadsheddingEngine';
@@ -136,6 +138,7 @@ export default function App() {
   const swipeLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [morningMode, setMorningMode] = useState(false);
   const [bootPhase, setBootPhase] = useState<'loading' | 'fading' | 'done'>('loading');
   const [broInput, setBroInput] = useState(() => loadOpenWorldNames().brother);
   const [sisInput, setSisInput] = useState(() => loadOpenWorldNames().sister);
@@ -143,7 +146,7 @@ export default function App() {
   const pwa = usePWAInstall();
 
   useEffect(() => {
-    if (!mountRef.current) return;
+    if (morningMode || !mountRef.current) return;
     const engine = new LoadsheddingEngine(mountRef.current, (snap) => {
       setHud(snap);
     });
@@ -156,11 +159,11 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [morningMode]);
 
   // Independent native multi-touch camera look (tracked by touch.identifier so left-thumb joystick & buttons never interrupt)
   useEffect(() => {
-    if (hud.phase !== 'playing') {
+    if (morningMode || hud.phase !== 'playing') {
       lookTouchIdRef.current = null;
       lookMouseActiveRef.current = false;
       return;
@@ -249,7 +252,7 @@ export default function App() {
       window.removeEventListener('blur', resetLook);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [hud.phase]);
+  }, [hud.phase, morningMode]);
 
   const isOpenWorld = hud.mode === 'open_world';
   const storySiblings = siblingsFor(hud.levelId);
@@ -263,6 +266,22 @@ export default function App() {
   const handleEnterOpenWorld = () => {
     engineRef.current?.startOpenWorld(broInput, sisInput, selectedMissionId);
   };
+
+  if (morningMode) {
+    return (
+      <>
+        <DaytimeCityView onExit={() => setMorningMode(false)} />
+        {pwa.orientationHint && (
+          <div
+            role="status"
+            className="pointer-events-none fixed bottom-24 left-1/2 z-50 w-[min(92vw,360px)] -translate-x-1/2 rounded-xl border border-[#f2c16b]/45 bg-[#0e1524]/95 px-3.5 py-2 text-center text-xs font-medium text-[#ffe8b3] shadow-2xl"
+          >
+            {pwa.orientationHint}
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#070a12] text-[#f3efe6]">
@@ -333,6 +352,14 @@ export default function App() {
                 <Settings className="h-4.5 w-4.5 text-[#f2c96b]" />
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setMorningMode(true)}
+              className="flex min-h-[44px] w-full max-w-[360px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#ffe48a]/80 bg-gradient-to-r from-[#2c8a56] via-[#279972] to-[#237ea8] px-4 text-xs sm:text-sm font-bold text-[#fffdf2] shadow-[0_6px_22px_rgba(0,0,0,0.65)] transition-transform active:scale-95 hover:brightness-110"
+            >
+              <Sun className="h-4 w-4 text-[#ffe46b]" />
+              <span>নতুন: সকালের শহর (গাড়ি, রিকশা, ৫ ধাঁধা ও ৫★ পুলিশ)</span>
+            </button>
             <p
               className="text-center text-[11px] sm:text-xs text-[#dfd7c8]/90"
               style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}
@@ -484,6 +511,33 @@ export default function App() {
                   className="min-h-[40px] shrink-0 cursor-pointer rounded-xl bg-[#46b981] px-4 text-xs sm:text-sm font-bold text-[#06180f] shadow hover:bg-[#57cb92] active:scale-95"
                 >
                   Open World খেলো
+                </button>
+              </div>
+
+              {/* Daytime Morning Open World playable card */}
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ffe28a]/55 bg-gradient-to-r from-[#1d3f32]/95 to-[#1b3650]/95 px-3.5 py-3 shadow-lg">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#ffe28a]/55 bg-[#2a5442] text-[#ffe16b]">
+                    <Sun className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm sm:text-base font-bold text-[#fff9e6]">সকালের শহর (ওপেন ওয়ার্ল্ড)</span>
+                      <span className="rounded-md border border-[#ffe28a]/60 bg-[#523d0d] px-1.5 py-0.5 text-[10px] font-bold text-[#ffe58f]">
+                        নতুন · দিনের আলো
+                      </span>
+                    </div>
+                    <p className="text-[10px] sm:text-xs text-[#dcebe4] leading-snug">
+                      বাংলাদেশের সকালের রাস্তায় রিকশা/গাড়ি চালাও, খাবার খাও, ৫টি ধাঁধা সমাধান করে বোনকে খুঁজে বের করো!
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMorningMode(true)}
+                  className="min-h-[40px] shrink-0 cursor-pointer rounded-xl bg-[#f0b429] px-4 text-xs sm:text-sm font-bold text-[#1a1100] shadow hover:bg-[#f7c548] active:scale-95"
+                >
+                  সকালের শহর খেলো
                 </button>
               </div>
             </div>

@@ -854,6 +854,24 @@
           "file": "ow_m2_sister_found.mp3"
         }
       ]
+    },
+    {
+      "packet": 15,
+      "title": "Daytime Morning Open World — Riddles & Events",
+      "entries": [
+        { "id": "day_intro", "level": 1, "file": "day_intro.mp3" },
+        { "id": "day_riddle_1", "level": 1, "file": "day_riddle_1.mp3" },
+        { "id": "day_riddle_2", "level": 1, "file": "day_riddle_2.mp3" },
+        { "id": "day_riddle_3", "level": 1, "file": "day_riddle_3.mp3" },
+        { "id": "day_riddle_4", "level": 1, "file": "day_riddle_4.mp3" },
+        { "id": "day_riddle_5", "level": 1, "file": "day_riddle_5.mp3" },
+        { "id": "day_riddle_ok", "level": 1, "file": "day_riddle_ok.mp3" },
+        { "id": "day_riddle_wrong", "level": 1, "file": "day_riddle_wrong.mp3" },
+        { "id": "day_hijack_warn", "level": 1, "file": "day_hijack_warn.mp3" },
+        { "id": "day_police_5star", "level": 1, "file": "day_police_5star.mp3" },
+        { "id": "day_bribe_done", "level": 1, "file": "day_bribe_done.mp3" },
+        { "id": "day_sister_found", "level": 1, "file": "day_sister_found.mp3" }
+      ]
     }
   ]
 }

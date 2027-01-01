@@ -141,14 +141,14 @@ const CHARACTER_DIRECTION = {
     'Steady, experienced Bangladeshi night guard speaking calm, grounded, slightly low-pitched natural Bengali, cautious and protective.',
 };
 
-// Free Microsoft Edge Neural Bangladeshi Bengali (bn-BD) voices — distinct pitch/rate per character
+// Free Microsoft Edge Neural Bangladeshi Bengali (bn-BD) voices — natural human-like tuning (avoid robotic extremes)
 const EDGE_VOICES = {
-  brother: { voice: 'bn-BD-PradeepNeural', rate: '+2%', pitch: '+3Hz' },
-  sister: { voice: 'bn-BD-NabanitaNeural', rate: '+6%', pitch: '+26Hz' },
-  shopkeeper: { voice: 'bn-BD-PradeepNeural', rate: '-6%', pitch: '-6Hz' },
-  grandma: { voice: 'bn-BD-NabanitaNeural', rate: '-14%', pitch: '-16Hz' },
-  rickshaw: { voice: 'bn-BD-PradeepNeural', rate: '+4%', pitch: '-2Hz' },
-  guard: { voice: 'bn-BD-PradeepNeural', rate: '-9%', pitch: '-14Hz' },
+  brother: { voice: 'bn-BD-PradeepNeural', rate: '+0%', pitch: '+0Hz' },
+  sister: { voice: 'bn-BD-NabanitaNeural', rate: '+3%', pitch: '+10Hz' },
+  shopkeeper: { voice: 'bn-BD-PradeepNeural', rate: '-4%', pitch: '-3Hz' },
+  grandma: { voice: 'bn-BD-NabanitaNeural', rate: '-7%', pitch: '-5Hz' },
+  rickshaw: { voice: 'bn-BD-PradeepNeural', rate: '+2%', pitch: '-1Hz' },
+  guard: { voice: 'bn-BD-PradeepNeural', rate: '-5%', pitch: '-5Hz' },
 };
 
 function hasEdgeTts() {
