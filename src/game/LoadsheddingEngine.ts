@@ -94,8 +94,8 @@ const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
 };
 
 const PLAYER_RADIUS = 0.46;
-const WALK_SPEED = 4.55;
-const RUN_SPEED = 7.15;
+const WALK_SPEED = 3.6;
+const RUN_SPEED = 6.4;
 const SISTER_FIND_DIST = 2.55;
 const INTERACT_DIST = 3.7;
 const CAMERA_WALL_MARGIN = 0.36;
@@ -1543,7 +1543,8 @@ export class LoadsheddingEngine {
     this.turnRate = THREE.MathUtils.damp(this.turnRate, Math.max(-1.6, Math.min(1.6, desiredTurnDelta)), 8, dt);
 
     const tNow = performance.now() * 0.001;
-    const cycleRate = 2.6 + 6.9 * walkBlend + 4.4 * runBlend;
+    // পায়ের গতি হাঁটার দূরত্বের সাথে মেলানো, যাতে পা পিছলে না যায়
+    const cycleRate = this.currentSpeed * 2.7;
     this.walkCycle += dt * cycleRate * (moveBlend > 0.06 ? 1 : 0);
     if (moveBlend > 0.2) {
       this.stepAccum += dt * (walkBlend + runBlend * 0.65);

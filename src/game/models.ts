@@ -1,3 +1,4 @@
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import * as THREE from 'three';
 import { ItemKind, NpcKind } from './levels';
 import { NeighborhoodTextures } from './textures';
@@ -600,13 +601,13 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
   chest.position.y = 0.94;
   body.add(chest);
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.24), panjabiMat);
+  const torso = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.56, 0.24, 4, 0.09), panjabiMat);
   torso.position.y = 0.28;
   torso.castShadow = true;
   chest.add(torso);
 
   // Subtle lower kurta/panjabi hem & embroidered collar placket
-  const hem = new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.18, 0.25), panjabiMat);
+  const hem = new THREE.Mesh(new RoundedBoxGeometry(0.43, 0.18, 0.25, 3, 0.07), panjabiMat);
   hem.position.y = -0.02;
   chest.add(hem);
   const collarMat = new THREE.MeshStandardMaterial({ color: 0xd9cdb8, roughness: 0.72 });
@@ -666,7 +667,7 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
     const hip = new THREE.Group();
     hip.position.set(x, 0.84, 0);
 
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.072, 0.4, 10), pantsMat);
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.080, 0.36, 6, 12), pantsMat);
     thigh.position.y = -0.2;
     thigh.castShadow = true;
     hip.add(thigh);
@@ -678,12 +679,12 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
     const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), pantsMat);
     knee.add(kneeCap);
 
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.058, 0.36, 10), pantsMat);
+    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.32, 6, 12), pantsMat);
     shin.position.y = -0.18;
     shin.castShadow = true;
     knee.add(shin);
 
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.085, 0.23), shoeMat);
+    const shoe = new THREE.Mesh(new RoundedBoxGeometry(0.135, 0.085, 0.23, 3, 0.04), shoeMat);
     shoe.position.set(0, -0.39, -0.045); // toe faces forward (-Z)
     shoe.castShadow = true;
     knee.add(shoe);
@@ -696,8 +697,9 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
 
   // Articulated Left Arm: Shoulder -> UpperArm -> Elbow -> Forearm -> Hand
   const leftArm = new THREE.Group();
-  leftArm.position.set(-0.265, 0.5, 0);
-  const lUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 0.29, 8), panjabiMat);
+  leftArm.position.set(-0.245, 0.49, 0);
+  leftArm.add(new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), panjabiMat)); // কাঁধের জোড়া
+  const lUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.057, 0.25, 6, 12), panjabiMat);
   lUpper.position.y = -0.14;
   lUpper.castShadow = true;
   leftArm.add(lUpper);
@@ -707,7 +709,7 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
   leftArm.add(leftElbow);
   const lElbowBall = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), panjabiMat);
   leftElbow.add(lElbowBall);
-  const lFore = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.27, 8), skinMat);
+  const lFore = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.23, 6, 12), skinMat);
   lFore.position.y = -0.135;
   leftElbow.add(lFore);
   const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), skinMat);
@@ -717,9 +719,10 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
 
   // Articulated Right Arm holding smartphone torch pointed straight forward (-Z)
   const rightArm = new THREE.Group();
-  rightArm.position.set(0.265, 0.5, 0);
+  rightArm.position.set(0.245, 0.49, 0);
+  rightArm.add(new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), panjabiMat)); // কাঁধের জোড়া
   rightArm.rotation.x = 0.62; // slight forward lift from shoulder
-  const rUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 0.29, 8), panjabiMat);
+  const rUpper = new THREE.Mesh(new THREE.CapsuleGeometry(0.057, 0.25, 6, 12), panjabiMat);
   rUpper.position.y = -0.14;
   rUpper.castShadow = true;
   rightArm.add(rUpper);
@@ -730,7 +733,7 @@ export function buildPlayer(textures: NeighborhoodTextures): CharacterRig {
   rightArm.add(rightElbow);
   const rElbowBall = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), panjabiMat);
   rightElbow.add(rElbowBall);
-  const rFore = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.042, 0.27, 8), skinMat);
+  const rFore = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.23, 6, 12), skinMat);
   rFore.position.y = -0.135;
   rightElbow.add(rFore);
   const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), skinMat);

@@ -138,7 +138,7 @@ export default function App() {
   const hasCandleOption = hud.candlesCount > 0 || hud.candleSecondsLeft > 0 || hud.candleActive;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#070a12] text-[#f3efe6]">
+    <div className="fixed inset-0 overflow-hidden bg-[#070a12] text-[#f3efe6]">
       {/* Isolated 3D WebGL Canvas */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
@@ -382,7 +382,7 @@ export default function App() {
               </div>
 
               {/* Right buttons: Camera, Settings, Mute, Pause (English labels) */}
-              <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+              <div className="pointer-events-auto grid shrink-0 grid-cols-2 gap-1.5 sm:flex sm:items-center sm:gap-2">
                 <button
                   type="button"
                   onClick={() => engineRef.current?.cycleCamera()}

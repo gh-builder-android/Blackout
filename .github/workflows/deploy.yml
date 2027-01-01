@@ -4,9 +4,11 @@ on:
   push:
     branches: ['main']
   workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * *' # প্রতিদিন বাকি ভয়েস বানাতে
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -27,6 +29,21 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
+      - name: Generate Bangla voices (Gemini TTS)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          npx -y tsx@4 scripts/generate-voices.mjs
+      - name: Save new voices to the repo
+        run: |
+          git add public/voice
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "voice: add generated MP3 files"
+            git push
+          fi
       - name: Build static site
         run: npm run build
       - name: Upload Pages artifact
