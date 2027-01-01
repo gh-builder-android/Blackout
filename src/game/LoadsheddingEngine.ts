@@ -1126,6 +1126,7 @@ export class LoadsheddingEngine {
     this.audio.setPaused(false);
     this.audio.stopAllVoices();
     this.audio.setDaytimeMode(false);
+    this.subtitle = null;
     this.mode = 'levels';
     this.activeMission = null;
     this.completedObjectiveIds.clear();
@@ -1191,6 +1192,7 @@ export class LoadsheddingEngine {
     this.audio.stopAllVoices();
     this.audio.setRainActive(false);
     this.audio.setDaytimeMode(mission.timeOfDay === 'day');
+    this.subtitle = null;
 
     this.mode = 'mission';
     this.activeMission = mission;
@@ -1812,12 +1814,16 @@ export class LoadsheddingEngine {
 
     if (this.phase === 'title' || this.phase === 'level_select') {
       // Gentle cinematic sway squarely facing the glowing "মামার চায়ের দোকান" banner!
+      // Pull back smoothly and soften horizontal sway on portrait phones so the full signboard stays visible.
       this.titleOrbitAngle += dt * 0.28;
       const center = this.level.teaStall;
+      const aspect = this.camera.aspect || 1;
+      const portraitPull = aspect < 1 ? Math.min(6.4, (1 - aspect) * 9.5) : 0;
+      const swayX = aspect < 1 ? 0.65 + aspect * 1.4 : 3.1;
       this.camera.position.set(
-        center.x + Math.sin(this.titleOrbitAngle) * 3.1,
+        center.x + Math.sin(this.titleOrbitAngle) * swayX,
         2.55 + Math.sin(now * 0.0007) * 0.14,
-        center.z + 6.4 + Math.cos(this.titleOrbitAngle) * 0.65
+        center.z + 6.4 + portraitPull + Math.cos(this.titleOrbitAngle) * 0.55
       );
       this.camera.lookAt(center.x, 1.95, center.z - 0.1);
       this.updateTorchTransform();
@@ -2342,9 +2348,10 @@ export class LoadsheddingEngine {
       }
     }
 
-    // Update patrolling / sleeping alley dogs AI
+    // Update patrolling / sleeping alley dogs AI (silenced in sunny daytime missions)
+    const isDayMission = this.mode === 'mission' && this.activeMission?.timeOfDay === 'day';
     let chasingAny = false;
-    for (const dog of this.dogStates) {
+    for (const dog of isDayMission ? [] : this.dogStates) {
       dog.hitCooldown = Math.max(0, dog.hitCooldown - dt);
       dog.barkCooldown = Math.max(0, dog.barkCooldown - dt);
       const distPlayer = Math.hypot(this.playerX - dog.x, this.playerZ - dog.z);

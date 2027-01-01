@@ -76,11 +76,11 @@ export class GameAudioEngine {
       this.ambienceGain.connect(this.masterGain);
 
       this.windGain = this.ctx.createGain();
-      this.windGain.gain.value = 0.42;
+      this.windGain.gain.value = this.dayMode ? 0.18 : 0.42;
       this.windGain.connect(this.ambienceGain);
 
       this.cricketBedGain = this.ctx.createGain();
-      this.cricketBedGain.gain.value = 0.3;
+      this.cricketBedGain.gain.value = this.dayMode ? 0.0 : 0.3;
       this.cricketBedGain.connect(this.ambienceGain);
 
       this.rainGain = this.ctx.createGain();
@@ -303,16 +303,32 @@ export class GameAudioEngine {
   }
 
   setRainActive(active: boolean): void {
-    this.rainActive = active;
+    this.rainActive = this.dayMode ? false : active;
     if (this.rainGain && this.ctx) {
-      this.rainGain.gain.setTargetAtTime(active ? 0.34 : 0.0, this.ctx.currentTime, 0.7);
+      this.rainGain.gain.setTargetAtTime(this.rainActive ? 0.34 : 0.0, this.ctx.currentTime, this.rainActive ? 0.7 : 0.12);
     }
   }
 
   setDaytimeMode(isDay: boolean): void {
+    const changed = this.dayMode !== isDay;
     this.dayMode = isDay;
-    if (this.cricketBedGain && this.ctx) {
-      this.cricketBedGain.gain.setTargetAtTime(isDay ? 0.0 : 0.3, this.ctx.currentTime, 0.6);
+    if (isDay) {
+      this.rainActive = false;
+    }
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      if (this.cricketBedGain) {
+        this.cricketBedGain.gain.setTargetAtTime(isDay ? 0.0 : 0.3, now, isDay ? 0.08 : 0.45);
+      }
+      if (this.windGain) {
+        this.windGain.gain.setTargetAtTime(isDay ? 0.18 : 0.42, now, 0.25);
+      }
+      if (this.rainGain && isDay) {
+        this.rainGain.gain.setTargetAtTime(0.0, now, 0.08);
+      }
+    }
+    if (this.unlocked && changed) {
+      this.startAmbienceLoops();
     }
     this.updateAmbienceDucking();
   }
@@ -425,10 +441,58 @@ export class GameAudioEngine {
     this.updateAmbienceDucking();
   }
 
+  private clearAmbienceTimers(): void {
+    if (this.cricketTimer !== null) {
+      window.clearTimeout(this.cricketTimer);
+      this.cricketTimer = null;
+    }
+    if (this.distantCricketTimer !== null) {
+      window.clearTimeout(this.distantCricketTimer);
+      this.distantCricketTimer = null;
+    }
+    if (this.dogTimer !== null) {
+      window.clearTimeout(this.dogTimer);
+      this.dogTimer = null;
+    }
+    if (this.distantBellTimer !== null) {
+      window.clearTimeout(this.distantBellTimer);
+      this.distantBellTimer = null;
+    }
+    if (this.distantAlleyHumTimer !== null) {
+      window.clearTimeout(this.distantAlleyHumTimer);
+      this.distantAlleyHumTimer = null;
+    }
+  }
+
   private startAmbienceLoops(): void {
-    const scheduleCricket = () => {
+    this.clearAmbienceTimers();
+
+    const scheduleBell = () => {
       if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && !this.dayMode && this.ctx.state === 'running') {
+      if (!this.paused && this.ctx.state === 'running') {
+        this.playRickshawBell(this.dayMode ? 0.16 : 0.12, (Math.random() - 0.5) * 1.6);
+      }
+      this.distantBellTimer = window.setTimeout(scheduleBell, this.dayMode ? 18000 + Math.random() * 18000 : 22000 + Math.random() * 22000);
+    };
+    this.distantBellTimer = window.setTimeout(scheduleBell, this.dayMode ? 9000 : 14000);
+
+    if (this.dayMode) {
+      // Strictly sunny daytime ambience: gentle morning birds only (zero crickets/dogs/night birds)
+      const scheduleMorningBird = () => {
+        if (!this.ctx || !this.ambienceGain || !this.dayMode) return;
+        if (!this.paused && this.ctx.state === 'running') {
+          this.playMorningBirdChirp();
+        }
+        this.distantAlleyHumTimer = window.setTimeout(scheduleMorningBird, 4200 + Math.random() * 5200);
+      };
+      this.distantAlleyHumTimer = window.setTimeout(scheduleMorningBird, 1200);
+      return;
+    }
+
+    // Strictly nighttime ambience: crickets, distant dogs, distant night birds
+    const scheduleCricket = () => {
+      if (!this.ctx || !this.ambienceGain || this.dayMode) return;
+      if (!this.paused && this.ctx.state === 'running') {
         this.playCricketBurst((Math.random() - 0.5) * 1.5, 3850 + Math.random() * 680, 0.024);
       }
       this.cricketTimer = window.setTimeout(scheduleCricket, 1100 + Math.random() * 1900);
@@ -436,8 +500,8 @@ export class GameAudioEngine {
     scheduleCricket();
 
     const scheduleDistantCricket = () => {
-      if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && !this.dayMode && this.ctx.state === 'running') {
+      if (!this.ctx || !this.ambienceGain || this.dayMode) return;
+      if (!this.paused && this.ctx.state === 'running') {
         this.playCricketBurst((Math.random() - 0.5) * 1.8, 4420 + Math.random() * 520, 0.011);
       }
       this.distantCricketTimer = window.setTimeout(scheduleDistantCricket, 700 + Math.random() * 1300);
@@ -445,42 +509,26 @@ export class GameAudioEngine {
     this.distantCricketTimer = window.setTimeout(scheduleDistantCricket, 600);
 
     const scheduleDog = () => {
-      if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && !this.dayMode && this.ctx.state === 'running') {
+      if (!this.ctx || !this.ambienceGain || this.dayMode) return;
+      if (!this.paused && this.ctx.state === 'running') {
         this.playDistantDogBark();
       }
       this.dogTimer = window.setTimeout(scheduleDog, 12000 + Math.random() * 16000);
     };
     this.dogTimer = window.setTimeout(scheduleDog, 8000);
 
-    const scheduleBell = () => {
-      if (!this.ctx || !this.ambienceGain) return;
+    const scheduleNightBird = () => {
+      if (!this.ctx || !this.ambienceGain || this.dayMode) return;
       if (!this.paused && this.ctx.state === 'running') {
-        this.playRickshawBell(0.14, (Math.random() - 0.5) * 1.6);
+        this.playDistantNightBird();
       }
-      this.distantBellTimer = window.setTimeout(scheduleBell, 20000 + Math.random() * 22000);
+      this.distantAlleyHumTimer = window.setTimeout(scheduleNightBird, 24000 + Math.random() * 22000);
     };
-    this.distantBellTimer = window.setTimeout(scheduleBell, 14000);
-
-    const scheduleDistantCall = () => {
-      if (!this.ctx || !this.ambienceGain) return;
-      if (!this.paused && this.ctx.state === 'running') {
-        if (this.dayMode) {
-          this.playMorningBirdChirp();
-        } else {
-          this.playDistantNightBird();
-        }
-      }
-      this.distantAlleyHumTimer = window.setTimeout(
-        scheduleDistantCall,
-        this.dayMode ? 5500 + Math.random() * 6500 : 24000 + Math.random() * 22000
-      );
-    };
-    this.distantAlleyHumTimer = window.setTimeout(scheduleDistantCall, 7000);
+    this.distantAlleyHumTimer = window.setTimeout(scheduleNightBird, 7000);
   }
 
   private playMorningBirdChirp(): void {
-    if (!this.ctx || !this.ambienceGain) return;
+    if (!this.ctx || !this.ambienceGain || !this.dayMode) return;
     const now = this.ctx.currentTime;
     const pan = this.ctx.createStereoPanner();
     pan.pan.value = (Math.random() - 0.5) * 1.5;
@@ -507,7 +555,7 @@ export class GameAudioEngine {
   }
 
   private playCricketBurst(panValue: number, freq: number, volume: number): void {
-    if (!this.ctx || !this.ambienceGain) return;
+    if (!this.ctx || !this.ambienceGain || this.dayMode) return;
     const now = this.ctx.currentTime;
     const pan = this.ctx.createStereoPanner();
     pan.pan.value = Math.max(-1, Math.min(1, panValue));
@@ -535,7 +583,7 @@ export class GameAudioEngine {
   }
 
   private playDistantNightBird(): void {
-    if (!this.ctx || !this.ambienceGain) return;
+    if (!this.ctx || !this.ambienceGain || this.dayMode) return;
     const now = this.ctx.currentTime;
     const pan = this.ctx.createStereoPanner();
     pan.pan.value = Math.random() < 0.5 ? -0.75 : 0.75;
@@ -559,7 +607,7 @@ export class GameAudioEngine {
   }
 
   private playDistantDogBark(): void {
-    if (!this.ctx || !this.ambienceGain || !this.noiseBuffer) return;
+    if (!this.ctx || !this.ambienceGain || !this.noiseBuffer || this.dayMode) return;
     const now = this.ctx.currentTime;
     const pan = this.ctx.createStereoPanner();
     pan.pan.value = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.45);

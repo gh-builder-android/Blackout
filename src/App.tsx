@@ -149,7 +149,7 @@ export default function App() {
   const hasCandleOption = hud.candlesCount > 0 || hud.candleSecondsLeft > 0 || hud.candleActive;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#070a12] text-[#f3efe6]">
+    <div className="relative h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] overflow-hidden bg-[#070a12] text-[#f3efe6]">
       {/* Isolated 3D WebGL Canvas */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
@@ -164,44 +164,44 @@ export default function App() {
         />
       )}
 
-      {/* TITLE SCREEN — positioned cleanly at top & bottom so tea stall banner shines clearly in center! */}
+      {/* TITLE SCREEN — positioned cleanly at top & bottom inside 100dvh so tea stall banner shines clearly in center! */}
       {hud.phase === 'title' && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-between safe-top safe-bottom safe-left safe-right px-4">
-          <div className="mt-2 sm:mt-5 title-compact flex flex-col items-center text-center">
+        <div className="pointer-events-none absolute inset-0 z-20 flex w-full max-w-full flex-col items-center justify-between overflow-hidden safe-top safe-bottom safe-left safe-right px-3 sm:px-5">
+          <div className="mt-1 sm:mt-4 title-compact flex w-full max-w-md flex-col items-center text-center">
             <h1
-              className="text-3xl sm:text-5xl font-bold tracking-wide text-[#fff4d6]"
+              className="break-words text-3xl sm:text-5xl font-bold tracking-wide text-[#fff4d6]"
               style={{ textShadow: '0 4px 24px rgba(0,0,0,0.92), 0 0 18px rgba(255, 165, 65, 0.35)' }}
             >
               লোডশেডিং
             </h1>
             <p
-              className="mt-1 max-w-md text-[11px] sm:text-sm text-[#f0e3c6]/95"
+              className="mt-1 max-w-[92vw] break-words text-[11px] sm:text-sm leading-snug text-[#f0e3c6]/95"
               style={{ textShadow: '0 2px 10px rgba(0,0,0,0.95)' }}
             >
               অন্ধকার পাড়ার ১০ রাতে হারিয়ে যাওয়া ছোট বোন মিতুকে খুঁজে আনো
             </p>
           </div>
 
-          <div className="mb-3 sm:mb-7 title-actions-compact flex w-full max-w-sm flex-col items-center gap-2 pointer-events-auto">
+          <div className="mb-1.5 sm:mb-6 title-actions-compact flex w-full max-w-sm flex-col items-center gap-1.5 sm:gap-2 pointer-events-auto">
             <div className="flex w-full flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => engineRef.current?.openLevelSelect()}
-                className="min-h-[48px] sm:min-h-[52px] min-w-[144px] sm:min-w-[175px] flex-1 max-w-[200px] cursor-pointer rounded-xl border border-[#ffd88a]/85 bg-[#d98a2b] px-6 sm:px-8 py-2.5 text-base sm:text-lg font-bold tracking-wider text-[#140e06] shadow-[0_8px_28px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,244,214,0.45)] transition-transform active:scale-95 hover:bg-[#ea9b3a]"
+                className="min-h-[44px] sm:min-h-[50px] min-w-[132px] sm:min-w-[170px] flex-1 max-w-[196px] cursor-pointer rounded-xl border border-[#ffd88a]/85 bg-[#d98a2b] px-5 sm:px-8 py-2 text-base sm:text-lg font-bold tracking-wider text-[#140e06] shadow-[0_8px_28px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,244,214,0.45)] transition-transform active:scale-95 hover:bg-[#ea9b3a]"
               >
                 Start
               </button>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                className="flex min-h-[48px] sm:min-h-[52px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#f2c16b]/45 bg-[#0d1424]/92 px-3.5 sm:px-4 text-xs sm:text-sm font-semibold text-[#f3efe6] shadow-lg transition-transform active:scale-95 hover:border-[#f2c16b]"
+                className="flex min-h-[44px] sm:min-h-[50px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#f2c16b]/45 bg-[#0d1424]/92 px-3.5 sm:px-4 text-xs sm:text-sm font-semibold text-[#f3efe6] shadow-lg transition-transform active:scale-95 hover:border-[#f2c16b]"
               >
-                <Settings className="h-4 w-4 text-[#f2c96b]" />
+                <Settings className="h-4 w-4 shrink-0 text-[#f2c96b]" />
                 <span>Settings</span>
               </button>
             </div>
             <p
-              className="text-center text-[10.5px] sm:text-xs text-[#dfd7c8]/90"
+              className="max-w-[94vw] break-words text-center text-[10px] sm:text-xs leading-tight text-[#dfd7c8]/92"
               style={{ textShadow: '0 2px 8px rgba(0,0,0,0.95)' }}
             >
               বাম পাশে হাঁটা · ডান পাশে ঘুরিয়ে দেখা · সাউন্ড ও ভয়েস সেটিংসে বদলাতে পারবে
@@ -216,10 +216,10 @@ export default function App() {
           <div className="modal-enter flex max-h-[92dvh] w-full max-w-4xl flex-col rounded-2xl border border-[#f2c16b]/32 bg-[#0d1320]/97 p-3 sm:p-6 shadow-2xl">
             <div className="mb-2.5 flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <h2 className="truncate text-lg sm:text-2xl font-bold text-[#fff1cc]">
+                <h2 className="break-words text-base sm:text-2xl font-bold leading-tight text-[#fff1cc]">
                   {selectTab === 'levels' ? 'লোডশেডিং — লেভেল ১–১০' : 'ওপেন ওয়ার্ল্ড মিশন'}
                 </h2>
-                <p className="mt-0.5 text-[10.5px] sm:text-xs leading-snug text-[#cfc6b4]">
+                <p className="mt-0.5 break-words text-[10.5px] sm:text-xs leading-snug text-[#cfc6b4]">
                   {selectTab === 'levels'
                     ? `একটা লেভেল জিতলে পরেরটা খুলবে (${formatBanglaNumber(hud.progress.completedLevels.length)}/১০ সম্পন্ন)`
                     : 'রাত, গোধূলি ও সকালের পাড়ায় মিতু তোমার সাথে ঘুরবে'}
@@ -565,7 +565,7 @@ export default function App() {
 
             {/* Compact Subtitle Strip tucked directly below the top bar */}
             {hud.subtitle && (
-              <div className="mx-auto max-w-[min(460px,calc(100vw-20px))] rounded-lg border border-[#f2c16b]/30 bg-[#070b14]/92 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center shadow-lg">
+              <div className="mx-auto max-w-[min(460px,calc(100vw-20px))] break-words rounded-lg border border-[#f2c16b]/30 bg-[#070b14]/92 px-2.5 py-1 sm:px-3 sm:py-1.5 text-center shadow-lg">
                 <div className="flex flex-wrap items-center justify-center gap-x-1.5 text-[10px] sm:text-[11px] font-semibold leading-tight">
                   <span
                     className={
@@ -586,7 +586,7 @@ export default function App() {
                   </span>
                   {hud.subtitle.hint && <span className="text-[#c8c0af]">· {hud.subtitle.hint}</span>}
                 </div>
-                <p className="mt-0.5 text-[11px] sm:text-xs leading-snug text-[#f7f2e8]">{hud.subtitle.text}</p>
+                <p className="mt-0.5 break-words text-[10.5px] sm:text-xs leading-snug text-[#f7f2e8]">{hud.subtitle.text}</p>
               </div>
             )}
           </div>

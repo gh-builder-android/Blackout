@@ -1,13 +1,16 @@
 // Standalone GitHub Actions script to generate ALL expressive Bangla voices
-// in just 1, 2, 3, or 5 Gemini TTS API requests (well within Free Tier 10 RPD!).
+// grouped cleanly by unique voice (1 request per voice — currently 5 requests!).
 // Automatically splits each combined WAV into individual public/voice/gemini/<id>.mp3
 // clips using ffmpeg silencedetect + smart longest-gap boundary matching.
 //
 // Supported BATCH_MODE values:
-//   - three_batches (default, recommended): 3 requests (Brother | Female+Child | Male NPCs)
-//   - two_batches:    2 requests (Male cast dual-speaker | Female+Child dual-speaker)
-//   - single_request: 1 request  (all remaining lines in 1 single Puck voice call)
-//   - by_voice:       5 requests (1 clean single-speaker request per distinct voice)
+//   - by_voice (default): dynamically 1 request per unique Gemini voice
+//                         (currently 5 voices = 5 requests; adding new lines to 1 voice later
+//                          sends ONLY 1 request for those new lines while skipping existing MP3s!)
+//   - by_speaker:         dynamically 1 request per unique character speaker ID
+//   - three_batches:      3 requests (Brother | Female+Child | Male NPCs)
+//   - two_batches:        2 requests (Male cast dual-speaker | Female+Child dual-speaker)
+//   - single_request:     1 request  (all remaining lines in 1 single Puck voice call)
 
 import { GoogleGenAI } from '@google/genai';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -20,7 +23,7 @@ if (!API_KEY) {
   process.exit(1);
 }
 
-const BATCH_MODE = (process.env.BATCH_MODE || 'three_batches').trim();
+const BATCH_MODE = (process.env.BATCH_MODE || 'by_voice').trim();
 const MODEL = (process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts').trim();
 const FORCE_OVERWRITE = process.env.FORCE_OVERWRITE === 'true';
 
@@ -216,16 +219,39 @@ function buildBatches(lines, mode) {
   }
 
   if (mode === 'by_voice') {
-    const groups = ['Puck', 'Kore', 'Charon', 'Zephyr', 'Fenrir'];
-    return groups.map((v) => ({
-      key: `voice_${v.toLowerCase()}`,
-      label: `Voice ${v}`,
-      singleVoice: v,
-      lines: withVoice.filter((l) => l.voice === v),
-    }));
+    // Dynamically discover every unique voice present in dialogue.ts (currently 5 voices = 5 requests).
+    // Adding a new voice later automatically creates +1 request; adding new lines to 1 existing voice
+    // later sends ONLY 1 request for those new lines while leaving all existing MP3s untouched!
+    const uniqueVoices = [...new Set(withVoice.map((l) => l.voice))];
+    return uniqueVoices.map((v) => {
+      const groupLines = withVoice.filter((l) => l.voice === v);
+      const speakerNames = [...new Set(groupLines.map((l) => l.speakerLabel))].join(', ');
+      return {
+        key: `voice_${v.toLowerCase()}`,
+        label: `Voice ${v} (${speakerNames})`,
+        singleVoice: v,
+        lines: groupLines,
+      };
+    });
   }
 
-  // Default: three_batches (3 requests total, best quality + free-tier safe!)
+  if (mode === 'by_speaker') {
+    // Dynamically create 1 request per unique character speaker ID.
+    const uniqueSpeakers = [...new Set(withVoice.map((l) => l.speaker))];
+    return uniqueSpeakers.map((sp) => {
+      const groupLines = withVoice.filter((l) => l.speaker === sp);
+      const v = SPEAKER_VOICES[sp] || 'Puck';
+      const label = groupLines[0]?.speakerLabel || sp;
+      return {
+        key: `speaker_${sp.toLowerCase()}`,
+        label: `Speaker ${label} (${sp} / ${v})`,
+        singleVoice: v,
+        lines: groupLines,
+      };
+    });
+  }
+
+  // Optional compact batch: three_batches (3 requests total)
   return [
     {
       key: 'batch1_brother',
