@@ -137,11 +137,29 @@ console.log(
 );
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const REQUEST_GAP_MS = Math.max(2000, Number(process.env.VOICE_GAP_MS) || 21000);
+const MAX_RATE_RETRIES = 2;
+
+function parseRetryMs(msg) {
+  const secMatch = msg.match(/retry(?:\s+in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*s/i);
+  if (secMatch) {
+    const ms = Math.ceil(Number(secMatch[1]) * 1000) + 2000;
+    return Math.min(75000, Math.max(15000, ms));
+  }
+  return 40000;
+}
+
+function isDailyQuotaError(msg) {
+  return /perday|per[\s_-]*day|daily|rpd|billing|exceeded your current quota/i.test(msg);
+}
+
 let made = 0;
 let failed = 0;
 let hitQuota = false;
+let stopReason = '';
 
-for (const entry of target.missing) {
+for (let i = 0; i < target.missing.length; i++) {
+  const entry = target.missing[i];
   const out = path.join('public/voice', entry.file);
   if (isAlreadySaved(out)) continue;
 
@@ -154,84 +172,115 @@ for (const entry of target.missing) {
   const voiceName = VOICES[line.speaker] || 'Iapetus';
   const actingStyle = `${CHARACTER_DIRECTION[line.speaker] || CHARACTER_DIRECTION.brother} Current emotion: ${line.emotion}. Speak ONLY the Bengali dialogue naturally as a real human.`;
 
-  try {
-    const interaction = await audioAi.interactions.create({
-      model: MODEL,
-      input: [
-        {
-          type: 'text',
-          text: line.text,
-          annotations: [
+  let savedThis = false;
+  let rateRetries = 0;
+
+  while (!savedThis && !hitQuota) {
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: MODEL,
+        input: [
+          {
+            type: 'text',
+            text: line.text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: actingStyle,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
             {
-              type: 'speech_metadata',
-              style: actingStyle,
+              language: 'bn-BD',
+              voice: voiceName,
             },
           ],
         },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: [
-          {
-            language: 'bn-BD',
-            voice: voiceName,
-          },
-        ],
-      },
-      store: false,
-    });
+        store: false,
+      });
 
-    const audio = interaction.output_audio;
-    if (!audio?.data) {
-      console.error(`${entry.file}: অডিও ডেটা আসেনি`);
-      if (++failed >= 4) break;
-      continue;
-    }
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        console.error(`${entry.file}: অডিও ডেটা আসেনি`);
+        stopReason = `${entry.file}: empty audio response`;
+        failed++;
+        break;
+      }
 
-    mkdirSync(path.dirname(out), { recursive: true });
-    const mime = audio.mime_type || 'audio/wav';
-    const isPcm = /l16|pcm/i.test(mime);
-    const tmp = `${out}.${isPcm ? 'pcm' : 'wav'}.tmp`;
-    writeFileSync(tmp, Buffer.from(audio.data, 'base64'));
+      mkdirSync(path.dirname(out), { recursive: true });
+      const mime = audio.mime_type || 'audio/wav';
+      const isPcm = /l16|pcm/i.test(mime);
+      const tmp = `${out}.${isPcm ? 'pcm' : 'wav'}.tmp`;
+      writeFileSync(tmp, Buffer.from(audio.data, 'base64'));
 
-    execFileSync('ffmpeg', [
-      '-y',
-      '-loglevel',
-      'error',
-      ...(isPcm ? ['-f', 's16le', '-ar', '24000', '-ac', '1'] : []),
-      '-i',
-      tmp,
-      '-ar',
-      '24000',
-      '-ac',
-      '1',
-      '-b:a',
-      '64k',
-      out,
-    ]);
-    rmSync(tmp, { force: true });
+      execFileSync('ffmpeg', [
+        '-y',
+        '-loglevel',
+        'error',
+        ...(isPcm ? ['-f', 's16le', '-ar', '24000', '-ac', '1'] : []),
+        '-i',
+        tmp,
+        '-ar',
+        '24000',
+        '-ac',
+        '1',
+        '-b:a',
+        '64k',
+        out,
+      ]);
+      rmSync(tmp, { force: true });
 
-    if (!isAlreadySaved(out)) {
-      console.error(`${entry.file}: তৈরি হওয়া MP3 ফাইলটি খালি`);
-      rmSync(out, { force: true });
-      if (++failed >= 4) break;
-      continue;
-    }
+      if (!isAlreadySaved(out)) {
+        console.error(`${entry.file}: তৈরি হওয়া MP3 ফাইলটি খালি`);
+        rmSync(out, { force: true });
+        stopReason = `${entry.file}: encoded MP3 empty`;
+        failed++;
+        break;
+      }
 
-    made++;
-    failed = 0;
-    console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${voiceName})`);
-    await sleep(6500);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/429|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
-      hitQuota = true;
-      console.log('আজকের API সীমা শেষ। যেগুলো হয়েছে সেগুলো রিপোতে সেভ করা হবে।');
+      made++;
+      failed = 0;
+      savedThis = true;
+      console.log(`সেভ হয়েছে: ${entry.file} (${line.speaker} / ${voiceName})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const shortMsg = msg.replace(/\s+/g, ' ').slice(0, 260);
+      const isRateLimit = /429|RESOURCE_EXHAUSTED|quota|rate[\s_-]*limit/i.test(msg);
+
+      if (isRateLimit) {
+        if (!isDailyQuotaError(msg) && rateRetries < MAX_RATE_RETRIES) {
+          rateRetries++;
+          const waitMs = parseRetryMs(msg);
+          console.log(
+            `⏳ ${entry.file}: অস্থায়ী rate limit (429)। ${Math.round(waitMs / 1000)} সেকেন্ড অপেক্ষা করে আবার চেষ্টা করছি (${rateRetries}/${MAX_RATE_RETRIES})...`
+          );
+          console.log(`   কারণ: ${shortMsg}`);
+          await sleep(waitMs);
+          continue;
+        }
+        hitQuota = true;
+        stopReason = isDailyQuotaError(msg)
+          ? `Daily API quota reached (${shortMsg})`
+          : `Rate limit persisted after ${MAX_RATE_RETRIES} retries (${shortMsg})`;
+        console.error(`আজকের API সীমা শেষ বা rate limit কাটেনি: ${shortMsg}`);
+        break;
+      }
+
+      console.error(`${entry.file}: ${shortMsg}`);
+      stopReason = `${entry.file}: ${shortMsg}`;
+      failed++;
+      await sleep(4000);
       break;
     }
-    console.error(`${entry.file}: ${msg}`);
-    if (++failed >= 4) break;
-    await sleep(3000);
+  }
+
+  if (hitQuota || failed >= 4) break;
+  if (savedThis && i < target.missing.length - 1) {
+    await sleep(REQUEST_GAP_MS);
   }
 }
 
@@ -251,5 +300,9 @@ writeSummary([
   `- **Previously saved (skipped)**: ${target.saved}`,
   `- **Remaining in this packet**: ${leftInPacket}`,
   `- **Unfinished packets overall**: ${unfinishedPackets}/${packets.length}`,
-  hitQuota ? '- **Note**: API quota reached; rerun **Generate Voice** later to continue.' : '',
+  hitQuota
+    ? `- **Note**: ${stopReason || 'API quota reached'}; rerun **Generate Voice** later to continue.`
+    : stopReason
+      ? `- **Error detail**: ${stopReason}`
+      : '',
 ]);
