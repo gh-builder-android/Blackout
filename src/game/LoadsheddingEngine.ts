@@ -68,6 +68,20 @@ export interface NearbyAction {
   objectiveId?: string;
 }
 
+export interface RadarMarker {
+  id: string;
+  kind: 'tea' | 'item' | 'sister' | 'dog' | 'npc';
+  dx: number;
+  dz: number;
+}
+
+export interface RadarWall {
+  dx: number;
+  dz: number;
+  w: number;
+  d: number;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   mode: 'levels' | 'mission';
@@ -107,6 +121,9 @@ export interface HudSnapshot {
   settings: GameSettings;
   unlockedNextLevel: boolean;
   earnedStars: number;
+  playerYaw: number;
+  radarMarkers: RadarMarker[];
+  radarWalls: RadarWall[];
 }
 
 const CLUE_SHORT_BN: Record<ParsedLevel['clueLineId'], string> = {
@@ -1166,7 +1183,7 @@ export class LoadsheddingEngine {
     this.warn3Played = false;
     this.unlockedNextLevel = false;
     this.gameOverReason = null;
-    this.sisterCallTimer = 8.5;
+    this.sisterCallTimer = 18;
     this.sisterCallIndex = 0;
     this.currentSpeed = 0;
     this.turnRate = 0;
@@ -1179,9 +1196,6 @@ export class LoadsheddingEngine {
     this.updateTorchTransform();
 
     this.audio.playDialogue(`lvl_${safeId}_intro`, (s) => this.setSubtitle(s), { interrupt: true });
-    if (this.level.config.hasRain) {
-      this.audio.playDialogue('bro_rain_start', (s) => this.setSubtitle(s));
-    }
     this.emitHud(true);
   }
 
@@ -1233,9 +1247,9 @@ export class LoadsheddingEngine {
     this.applyCameraModeVisibility();
     this.updateTorchTransform();
 
-    mission.introLines.forEach((lid, idx) => {
-      this.audio.playDialogue(lid, (s) => this.setSubtitle(s), idx === 0 ? { interrupt: true } : undefined);
-    });
+    if (mission.introLines.length > 0) {
+      this.audio.playDialogue(mission.introLines[0], (s) => this.setSubtitle(s), { interrupt: true });
+    }
     this.emitHud(true);
   }
 
@@ -1536,9 +1550,6 @@ export class LoadsheddingEngine {
         this.battery = Math.min(100, this.battery + this.level.config.teaStallCharge);
         this.audio.playChime('charge');
         this.audio.playDialogue('shop_charge', (s) => this.setSubtitle(s), { interrupt: true });
-        if (this.collectedItemIds.size < this.level.items.length && !this.clueGiven) {
-          this.audio.playDialogue('shop_ask_task', (s) => this.setSubtitle(s));
-        }
         this.emitHud(true);
       }
       return;
@@ -2401,21 +2412,26 @@ export class LoadsheddingEngine {
         }
       }
 
-      // Periodic non-overlapping spatial sister voice calls
+      // Periodic non-overlapping spatial sister voice calls — strictly when within hearing range & after intro settles
       const distToSister = Math.hypot(this.playerX - this.level.chosenSister.x, this.playerZ - this.level.chosenSister.z);
       this.sisterCallTimer -= dt;
-      if (this.sisterCallTimer <= 0) {
-        const [minI, maxI] = this.level.config.sisterCallInterval;
-        this.sisterCallTimer = minI + Math.random() * (maxI - minI);
-        const lineId = SISTER_CALL_IDS[this.sisterCallIndex % SISTER_CALL_IDS.length];
-        this.sisterCallIndex++;
-        this.audio.playSpatialSisterCall(
-          lineId,
-          { x: this.level.chosenSister.x, y: 1.0, z: this.level.chosenSister.z },
-          distToSister,
-          this.level.config.sisterHearDistance,
-          (s) => this.setSubtitle(s)
-        );
+      if (this.sisterCallTimer <= 0 && this.elapsedSeconds > 14) {
+        if (distToSister <= this.level.config.sisterHearDistance) {
+          const [minI, maxI] = this.level.config.sisterCallInterval;
+          this.sisterCallTimer = Math.max(14, minI) + Math.random() * Math.max(4, maxI - minI);
+          const lineId = SISTER_CALL_IDS[this.sisterCallIndex % SISTER_CALL_IDS.length];
+          this.sisterCallIndex++;
+          this.audio.playSpatialSisterCall(
+            lineId,
+            { x: this.level.chosenSister.x, y: 1.0, z: this.level.chosenSister.z },
+            distToSister,
+            this.level.config.sisterHearDistance,
+            (s) => this.setSubtitle(s)
+          );
+        } else {
+          // Recheck smoothly once the player actually walks closer
+          this.sisterCallTimer = 3.0;
+        }
       }
     }
 
@@ -2433,11 +2449,11 @@ export class LoadsheddingEngine {
         dog.sleeping = false;
         if (!this.dogWarned) {
           this.dogWarned = true;
-          this.audio.playDialogue('bro_dog_warn', (s) => this.setSubtitle(s));
+          this.audio.playDialogue('bro_dog_warn', (s) => this.setSubtitle(s), { cooldownMs: 14000 });
         } else if (dog.barkCooldown <= 0) {
-          this.audio.playDialogue('bro_dog_chase', (s) => this.setSubtitle(s));
+          this.audio.playDialogue('bro_dog_chase', (s) => this.setSubtitle(s), { cooldownMs: 14000 });
         }
-        dog.barkCooldown = 6;
+        dog.barkCooldown = 14;
         this.audio.playDogBarkClose();
       } else if (dog.chasing && distPlayer > 9.4) {
         dog.chasing = false;
@@ -2723,6 +2739,93 @@ export class LoadsheddingEngine {
       missionCurrentGoalBn = nextObj ? nextObj.labelBn : 'সব কাজ সম্পন্ন!';
     }
 
+    const radarMarkers: RadarMarker[] = [];
+    const radarWalls: RadarWall[] = [];
+
+    if (this.phase === 'playing') {
+      const isDay = this.mode === 'mission' && this.activeMission?.timeOfDay === 'day';
+      // Tea stall landmark
+      radarMarkers.push({
+        id: 'tea_stall',
+        kind: 'tea',
+        dx: this.level.teaStall.x - this.playerX,
+        dz: this.level.teaStall.z - this.playerZ,
+      });
+
+      if (this.mode === 'mission' && this.activeMission) {
+        for (const obj of this.activeMission.objectives) {
+          if (this.completedObjectiveIds.has(obj.id)) continue;
+          radarMarkers.push({
+            id: `obj_${obj.id}`,
+            kind: 'item',
+            dx: obj.x - this.playerX,
+            dz: obj.z - this.playerZ,
+          });
+        }
+        radarMarkers.push({
+          id: 'sister_companion',
+          kind: 'sister',
+          dx: this.sisterX - this.playerX,
+          dz: this.sisterZ - this.playerZ,
+        });
+      } else {
+        for (const it of this.level.items) {
+          if (this.collectedItemIds.has(it.id)) continue;
+          radarMarkers.push({
+            id: `item_${it.id}`,
+            kind: 'item',
+            dx: it.x - this.playerX,
+            dz: it.z - this.playerZ,
+          });
+        }
+        const sisDx = this.level.chosenSister.x - this.playerX;
+        const sisDz = this.level.chosenSister.z - this.playerZ;
+        if (this.clueGiven || Math.hypot(sisDx, sisDz) < 15) {
+          radarMarkers.push({
+            id: 'sister_mitu',
+            kind: 'sister',
+            dx: sisDx,
+            dz: sisDz,
+          });
+        }
+      }
+
+      for (const npc of this.npcRigs) {
+        radarMarkers.push({
+          id: `npc_${npc.id}`,
+          kind: 'npc',
+          dx: npc.x - this.playerX,
+          dz: npc.z - this.playerZ,
+        });
+      }
+
+      if (!isDay) {
+        this.dogStates.forEach((dog, idx) => {
+          radarMarkers.push({
+            id: `dog_${idx}`,
+            kind: 'dog',
+            dx: dog.x - this.playerX,
+            dz: dog.z - this.playerZ,
+          });
+        });
+      }
+
+      // Nearby walls / buildings so the mini-map shows real alleys and turns
+      for (const box of this.boxColliders) {
+        const cx = (box.minX + box.maxX) * 0.5;
+        const cz = (box.minZ + box.maxZ) * 0.5;
+        const dx = cx - this.playerX;
+        const dz = cz - this.playerZ;
+        if (Math.abs(dx) > 48 || Math.abs(dz) > 48) continue;
+        radarWalls.push({
+          dx,
+          dz,
+          w: box.maxX - box.minX,
+          d: box.maxZ - box.minZ,
+        });
+      }
+    }
+
     this.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
@@ -2762,6 +2865,9 @@ export class LoadsheddingEngine {
       settings: this.settings,
       unlockedNextLevel: this.unlockedNextLevel,
       earnedStars: this.earnedStars,
+      playerYaw: this.camYaw,
+      radarMarkers,
+      radarWalls,
     });
   }
 

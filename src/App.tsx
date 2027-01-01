@@ -24,6 +24,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { MiniRadar } from './components/MiniRadar';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { LEVEL_CONFIGS } from './game/levels';
 import { CAMERA_LABELS_BN, HudSnapshot, LoadsheddingEngine } from './game/LoadsheddingEngine';
@@ -87,6 +88,9 @@ const INITIAL_HUD: HudSnapshot = {
   settings: { ...DEFAULT_SETTINGS },
   unlockedNextLevel: false,
   earnedStars: 0,
+  playerYaw: 0,
+  radarMarkers: [],
+  radarWalls: [],
 };
 
 function StarRow({ count, size = 'sm' }: { count: number; size?: 'sm' | 'lg' }) {
@@ -111,6 +115,7 @@ export default function App() {
   const swipeLastRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mapExpanded, setMapExpanded] = useState(false);
   const [selectTab, setSelectTab] = useState<'levels' | 'missions'>('levels');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -643,6 +648,18 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {/* Compact Live Mini-Map tucked under the top-right buttons — tap to expand */}
+            <div className="flex w-full justify-end">
+              <MiniRadar
+                playerYaw={hud.playerYaw}
+                markers={hud.radarMarkers}
+                walls={hud.radarWalls}
+                size={76}
+                maxRange={38}
+                onClick={() => setMapExpanded(true)}
+              />
+            </div>
           </div>
 
           {/* Bottom Section: Subtitle cleanly above controls on phones (never over character's face or buttons!), dead-center on desktop */}
@@ -763,6 +780,74 @@ export default function App() {
               </div>
             </div>
           </div>
+          </div>
+        </div>
+      )}
+
+      {/* EXPANDED LIVE MAP MODAL */}
+      {mapExpanded && hud.phase === 'playing' && (
+        <div
+          className="absolute inset-0 z-40 flex items-center justify-center bg-[#04060c]/86 px-4 safe-top safe-bottom"
+          onClick={() => setMapExpanded(false)}
+        >
+          <div
+            className="modal-enter flex max-h-[92dvh] w-full max-w-xs flex-col items-center overflow-y-auto rounded-2xl border border-[#f2c16b]/42 bg-[#0d1320] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex w-full items-center justify-between gap-2">
+              <h2 className="text-lg font-bold text-[#fff1cc]">পাড়ার ম্যাপ</h2>
+              <button
+                type="button"
+                onClick={() => setMapExpanded(false)}
+                aria-label="Close"
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#f2c16b]/30 bg-[#182032] text-[#f3efe6] hover:border-[#f2c16b]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <MiniRadar
+              playerYaw={hud.playerYaw}
+              markers={hud.radarMarkers}
+              walls={hud.radarWalls}
+              size={224}
+              maxRange={52}
+            />
+
+            <div className="mt-3 grid w-full grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-[#e0d8c8]">
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#fff4d6]" />
+                <span>তুমি</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#5ce0a0]" />
+                <span>চায়ের দোকান</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rotate-45 bg-[#ffd86b]" />
+                <span>খোঁজার জিনিস</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#ff9ac4]" />
+                <span>মিতু</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7fc4ff]" />
+                <span>পাড়ার মানুষ</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#ff665c]" />
+                <span>কুকুর</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMapExpanded(false)}
+              className="mt-4 min-h-[42px] w-full cursor-pointer rounded-xl bg-[#d98a2b] text-sm font-bold text-[#140e06] hover:bg-[#e89b3b]"
+            >
+              Close
+            </button>
           </div>
         </div>
       )}

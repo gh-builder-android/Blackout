@@ -49,6 +49,8 @@ export class GameAudioEngine {
   private isSpeaking = false;
   private queueTimer: number | null = null;
   private speechGeneration = 0;
+  private lastSpeechEndedAt = 0;
+  private lastLinePlayedAt = new Map<string, number>();
 
   private cricketTimer: number | null = null;
   private distantCricketTimer: number | null = null;
@@ -125,6 +127,8 @@ export class GameAudioEngine {
 
   setLevel(levelId: number): void {
     this.levelId = levelId;
+    this.lastLinePlayedAt.clear();
+    this.lastSpeechEndedAt = 0;
     this.preload();
   }
 
@@ -783,9 +787,15 @@ export class GameAudioEngine {
   playDialogue(
     lineId: string,
     onSubtitle: (sub: SubtitlePayload) => void,
-    options?: { hint?: string; interrupt?: boolean; priority?: 'high' | 'normal' | 'low' }
+    options?: { hint?: string; interrupt?: boolean; priority?: 'high' | 'normal' | 'low'; cooldownMs?: number }
   ): void {
     if (!DIALOGUE_LINES[lineId]) return;
+    const now = performance.now();
+    const cooldown = options?.cooldownMs ?? (options?.interrupt ? 0 : 9000);
+    if (cooldown > 0) {
+      const prev = this.lastLinePlayedAt.get(lineId) ?? 0;
+      if (now - prev < cooldown) return;
+    }
     const item: QueuedVoice = {
       kind: 'normal',
       lineId,
@@ -804,8 +814,14 @@ export class GameAudioEngine {
     onSubtitle: (sub: SubtitlePayload) => void
   ): void {
     if (!DIALOGUE_LINES[lineId]) return;
-    // Skip queuing a low-priority sister call if someone else is already speaking or queue is non-empty
+    // Strictly only play Mitu's spatial call when the player is inside actual hearing range
+    if (distance > maxHearDistance) return;
+    // Never overlap or crowd right after another voice line
     if (this.isSpeaking || this.voiceQueue.length > 0) return;
+    if (performance.now() - this.lastSpeechEndedAt < 6500) return;
+    const prev = this.lastLinePlayedAt.get(lineId) ?? 0;
+    if (performance.now() - prev < 18000) return;
+
     const distHint =
       distance < 8
         ? 'খুব কাছে!'
@@ -839,7 +855,8 @@ export class GameAudioEngine {
     }
     // Avoid duplicating the exact same line already queued
     if (this.voiceQueue.some((q) => q.lineId === item.lineId)) return;
-    if (this.voiceQueue.length >= 3 && item.priority === 'low') return;
+    // Cap queue at 2 lines so dialogues never pile up endlessly back-to-back
+    if (this.voiceQueue.length >= 2) return;
     this.voiceQueue.push(item);
     if (!this.isSpeaking && this.queueTimer === null) {
       void this.drainQueue();
@@ -857,9 +874,10 @@ export class GameAudioEngine {
 
     const gen = this.speechGeneration;
     this.isSpeaking = true;
+    this.lastLinePlayedAt.set(line.id, performance.now());
     this.updateAmbienceDucking();
 
-    const fallbackDuration = Math.max(3000, Math.min(7600, line.text.length * 68));
+    const fallbackDuration = Math.max(3000, Math.min(7200, line.text.length * 64));
     item.onSubtitle({
       lineId: line.id,
       speaker: line.speaker,
@@ -874,6 +892,7 @@ export class GameAudioEngine {
       this.activeSource = null;
       this.activeSisterPanner = null;
       this.isSpeaking = false;
+      this.lastSpeechEndedAt = performance.now();
       this.updateAmbienceDucking();
       if (this.voiceQueue.length > 0) {
         this.queueTimer = window.setTimeout(() => {
@@ -886,7 +905,7 @@ export class GameAudioEngine {
     if (!this.ctx || !this.voiceGain || this.muted || !this.soundEnabled || !this.voiceEnabled) {
       this.queueTimer = window.setTimeout(() => {
         this.queueTimer = null;
-        finishWithDelay(280);
+        finishWithDelay(1100);
       }, fallbackDuration);
       return;
     }
@@ -897,7 +916,7 @@ export class GameAudioEngine {
       } catch {
         this.queueTimer = window.setTimeout(() => {
           this.queueTimer = null;
-          finishWithDelay(280);
+          finishWithDelay(1100);
         }, fallbackDuration);
         return;
       }
@@ -906,9 +925,12 @@ export class GameAudioEngine {
     const buf = await this.ttsCache.getAudioBuffer(line.id, line.file, this.levelId, this.ctx);
     if (gen !== this.speechGeneration) return;
 
-    // Only play genuine human-acted voice audio; never fall back to robotic device speechSynthesis
+    // Only play genuine human-acted voice audio; hold readable subtitle timing before moving to next queued line
     if (!buf || !this.ctx || !this.voiceGain) {
-      finishWithDelay(200);
+      this.queueTimer = window.setTimeout(() => {
+        this.queueTimer = null;
+        finishWithDelay(900);
+      }, fallbackDuration);
       return;
     }
 
@@ -972,7 +994,7 @@ export class GameAudioEngine {
     }
 
     this.activeSource = src;
-    src.onended = () => finishWithDelay(380);
+    src.onended = () => finishWithDelay(1200);
     src.start();
   }
 
